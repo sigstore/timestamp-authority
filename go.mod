@@ -12,10 +12,10 @@ require (
 	github.com/go-openapi/loads v0.25.4
 	github.com/go-openapi/runtime v0.33.5
 	github.com/go-openapi/spec v1.0.2
-	github.com/go-openapi/strfmt v0.27.4
-	github.com/go-openapi/swag/cmdutils v0.29.2
-	github.com/go-openapi/swag/jsonutils v0.29.2
-	github.com/go-openapi/swag/netutils v0.29.2
+	github.com/go-openapi/strfmt v0.27.5
+	github.com/go-openapi/swag/cmdutils v0.29.3
+	github.com/go-openapi/swag/jsonutils v0.29.3
+	github.com/go-openapi/swag/netutils v0.29.3
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/google/go-cmp v0.7.0
 	github.com/mitchellh/go-homedir v1.1.0
@@ -89,13 +89,13 @@ require (
 	github.com/go-openapi/jsonpointer v1.0.3 // indirect
 	github.com/go-openapi/jsonreference v1.0.3 // indirect
 	github.com/go-openapi/runtime/server-middleware v0.33.5 // indirect
-	github.com/go-openapi/swag/conv v0.29.2 // indirect
+	github.com/go-openapi/swag/conv v0.29.3 // indirect
 	github.com/go-openapi/swag/fileutils v0.29.2 // indirect
 	github.com/go-openapi/swag/loading v0.29.2 // indirect
 	github.com/go-openapi/swag/mangling v0.29.2 // indirect
-	github.com/go-openapi/swag/pools v0.29.2 // indirect
+	github.com/go-openapi/swag/pools v0.29.3 // indirect
 	github.com/go-openapi/swag/stringutils v0.29.2 // indirect
-	github.com/go-openapi/swag/typeutils v0.29.2 // indirect
+	github.com/go-openapi/swag/typeutils v0.29.3 // indirect
 	github.com/go-openapi/swag/yamlutils v0.29.2 // indirect
 	github.com/go-openapi/validate v1.0.1 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
