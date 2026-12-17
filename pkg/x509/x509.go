@@ -43,10 +43,10 @@ var (
 // followed by any number of intermediates, and end with the root certificate.
 func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceIntermediateEku bool) error {
 	// Chain must contain at least one CA certificate and a leaf certificate
-	if len(certs) == 0 || certs[0] == nil {
+	if len(certs) == 0 || certs[0] == nil { //nolint:gosec // G602: guarded by len(certs) == 0
 		return errors.New("certificate chain must contain a leaf certificate")
 	}
-	leaf := certs[0]
+	leaf := certs[0] //nolint:gosec // G602: guarded by len(certs) == 0 check above
 
 	if len(certs) < 2 {
 		return errors.New("certificate chain must contain at least two certificates")
@@ -61,7 +61,7 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 
 	intermediates := x509.NewCertPool()
 	if len(certs) > 2 {
-		for _, intermediate := range certs[1 : len(certs)-1] {
+		for _, intermediate := range certs[1 : len(certs)-1] { //nolint:gosec // G602: guarded by len(certs) > 2
 			intermediates.AddCert(intermediate)
 		}
 	}
@@ -124,7 +124,7 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 	if enforceIntermediateEku && len(certs) > 2 {
 		// If the chain contains intermediates, verify that the extended key
 		// usage includes the extended key usage timestamping for EKU chaining
-		for _, c := range certs[1 : len(certs)-1] {
+		for _, c := range certs[1 : len(certs)-1] { //nolint:gosec // G602: guarded by len(certs) > 2
 			var hasExtKeyUsageTimeStamping bool
 			if slices.Contains(c.ExtKeyUsage, x509.ExtKeyUsageTimeStamping) {
 				hasExtKeyUsageTimeStamping = true
