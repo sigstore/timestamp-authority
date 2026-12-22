@@ -147,8 +147,8 @@ github.com/go-openapi/swag/loading v0.30.0 h1:N+ZZSsmCFr7MGyPWzI+PseaM9ep2IQbvRI
 github.com/go-openapi/swag/loading v0.30.0/go.mod h1:Do/KLs6KARjz+zgEeDyNYjQ1YbizjRRw6KIOSUSGNY0=
 github.com/go-openapi/swag/mangling v0.30.0 h1:MIJyzngl1+vS2Q3adUYcde2PHRegsP+5x4gpaWLP1qA=
 github.com/go-openapi/swag/mangling v0.30.0/go.mod h1:ZNm/p3V1qenib0RVB5g4URWlR7OIXShiDn2u3h+QY+w=
-github.com/go-openapi/swag/netutils v0.29.3 h1:w5qCxSl4HEoVoMa2pxzr10Y0K5FZ+T5Gyg9bCNXyWE8=
-github.com/go-openapi/swag/netutils v0.29.3/go.mod h1:EADoBrxE4M4SGwfe0KIOtBhr7cEbc3Ilm6tOmtND8So=
+github.com/go-openapi/swag/netutils v0.30.1 h1:BbFL0AnsG8YxgcVXzo8ojzQL203NONJryITftG1xlNQ=
+github.com/go-openapi/swag/netutils v0.30.1/go.mod h1:FkStaATLxWhl0E9PbAm/oIdw/k2H93+Z8UcByO55htQ=
 github.com/go-openapi/swag/pools v0.30.0 h1:jU2yHs2hdAS52P4a4U6Kuf4yionVh3VtEQM3vO4GQCY=
 github.com/go-openapi/swag/pools v0.30.0/go.mod h1:et0E3QLNCItXatakImILNkgjnApCa3I36eJq9caARlw=
 github.com/go-openapi/swag/stringutils v0.30.0 h1:wzSD6qxc38Bi6v6TJD5tKfOgrMbPFzqjGa91CjCNQsU=
@@ -159,8 +159,8 @@ github.com/go-openapi/swag/yamlutils v0.30.0 h1:/5/f6wJHTccmhbr+HZ3orj5A3HhbhGqB
 github.com/go-openapi/swag/yamlutils v0.30.0/go.mod h1:AJhJB2KKVQHCbRgHMApozoO5lTtJ0xVfV8RaQrtvW94=
 github.com/go-openapi/testify/enable/yaml/v2 v2.8.2 h1:FMH8JFZX9orIBHw/IygxCkZDWzCbNckacKqUvWd6POw=
 github.com/go-openapi/testify/enable/yaml/v2 v2.8.2/go.mod h1:QAmMfEr2R2+Bild5BVd7ulFRS5PipMus5Gvjvjgld4g=
-github.com/go-openapi/testify/v2 v2.8.2 h1:CD2nIL/Nl3FK4XAxfC2qdZR3mSF+8XalXE4P7KAsLt0=
-github.com/go-openapi/testify/v2 v2.8.2/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
+github.com/go-openapi/testify/v2 v2.9.0 h1:X2gpUXz8bLQdeaXm+SHwbdl5T/YoecPEM3YQYmSXL0A=
+github.com/go-openapi/testify/v2 v2.9.0/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
 github.com/go-openapi/validate v1.0.5 h1:fnLGeiHnQeR8jNdQoPLcNOHofDjL7D34X5LN/SAiW4U=
 github.com/go-openapi/validate v1.0.5/go.mod h1:C0Wd5jsPdcrCfcOQZjTyBDlsKOuHAS1JcDAppbCQN3I=
 github.com/go-playground/assert/v2 v2.2.0 h1:JvknZsQTYeFEAhQwI4qEt9cyV5ONwRHC+lYKSsYSR8s=
