@@ -64,6 +64,18 @@ func parseOID(oidStr string) (asn1.ObjectIdentifier, error) {
 	return oid, nil
 }
 
+func parseAllowedCriticalExtensions(oidStrs []string) ([]asn1.ObjectIdentifier, error) {
+	var allowed []asn1.ObjectIdentifier
+	for _, oidStr := range oidStrs {
+		oid, err := parseOID(oidStr)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse allowed critical extension OID %q: %w", oidStr, err)
+		}
+		allowed = append(allowed, oid)
+	}
+	return allowed, nil
+}
+
 func validatePolicyOID(oid asn1.ObjectIdentifier, isMLDSASigner bool) error {
 	switch {
 	case oid.Equal(tsx509.PolicyOID):
@@ -122,8 +134,15 @@ func NewAPI() (*API, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := tsx509.VerifyCertChain(certChain, tsaSigner, viper.GetBool("enforce-intermediate-eku")); err != nil {
+		allowedCriticalExtensions, err := parseAllowedCriticalExtensions(viper.GetStringSlice("allow-critical-extension"))
+		if err != nil {
 			return nil, err
+		}
+		if err := tsx509.VerifyCertChainWithAllowedCriticalExtensions(certChain, tsaSigner, viper.GetBool("enforce-intermediate-eku"), allowedCriticalExtensions); err != nil {
+			return nil, err
+		}
+		for _, oid := range allowedCriticalExtensions {
+			log.Logger.Warnf("Allowing critical certificate extension %s in the TSA certificate chain; timestamps signed with this chain may be rejected by Sigstore clients and other verifiers that do not recognize the extension", oid)
 		}
 	} else {
 		// Generate an in-memory TSA certificate chain

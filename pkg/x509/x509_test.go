@@ -147,3 +147,80 @@ func TestVerifyCertChain(t *testing.T) {
 		t.Fatalf("expected failure verifying certificate chain with a non-signing leaf: %v", err)
 	}
 }
+
+func TestVerifyCertChainWithAllowedCriticalExtensions(t *testing.T) {
+	rootCert, rootKey, _ := testutils.GenerateRootCa()
+	subCert, subKey, _ := testutils.GenerateSubordinateCa(rootCert, rootKey)
+	leafCert, leafKey, _ := testutils.GenerateLeafCert(subCert, subKey)
+
+	criticalOID := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 21, 10}
+	otherOID := asn1.ObjectIdentifier{1, 2, 3, 4, 5}
+
+	leafWithCritical := *leafCert
+	leafWithCritical.UnhandledCriticalExtensions = []asn1.ObjectIdentifier{criticalOID}
+	chain := []*x509.Certificate{&leafWithCritical, subCert, rootCert}
+
+	t.Run("default rejects unhandled critical extension", func(t *testing.T) {
+		for name, verify := range map[string]func() error{
+			"VerifyCertChain": func() error {
+				return VerifyCertChain(chain, leafKey, true)
+			},
+			"nil allowlist": func() error {
+				return VerifyCertChainWithAllowedCriticalExtensions(chain, leafKey, true, nil)
+			},
+			"empty allowlist": func() error {
+				return VerifyCertChainWithAllowedCriticalExtensions(chain, leafKey, true, []asn1.ObjectIdentifier{})
+			},
+		} {
+			err := verify()
+			if err == nil || !strings.Contains(err.Error(), "unhandled critical extension") {
+				t.Fatalf("%s: expected unhandled critical extension error, got %v", name, err)
+			}
+		}
+	})
+
+	t.Run("non-matching allowlist still rejects", func(t *testing.T) {
+		err := VerifyCertChainWithAllowedCriticalExtensions(chain, leafKey, true, []asn1.ObjectIdentifier{otherOID})
+		if err == nil || !strings.Contains(err.Error(), "unhandled critical extension") {
+			t.Fatalf("expected unhandled critical extension error, got %v", err)
+		}
+	})
+
+	t.Run("matching allowlist only ignores listed OID", func(t *testing.T) {
+		leafWithTwo := *leafCert
+		leafWithTwo.UnhandledCriticalExtensions = []asn1.ObjectIdentifier{criticalOID, otherOID}
+		twoChain := []*x509.Certificate{&leafWithTwo, subCert, rootCert}
+
+		err := VerifyCertChainWithAllowedCriticalExtensions(twoChain, leafKey, true, []asn1.ObjectIdentifier{criticalOID})
+		if err == nil || !strings.Contains(err.Error(), "unhandled critical extension") {
+			t.Fatalf("expected unhandled critical extension error for non-allowed OID, got %v", err)
+		}
+		if len(leafWithTwo.UnhandledCriticalExtensions) != 2 {
+			t.Fatalf("caller certificate was mutated: %v", leafWithTwo.UnhandledCriticalExtensions)
+		}
+	})
+
+	t.Run("matching allowlist succeeds without mutating caller certs", func(t *testing.T) {
+		err := VerifyCertChainWithAllowedCriticalExtensions(chain, leafKey, true, []asn1.ObjectIdentifier{criticalOID})
+		if err != nil {
+			t.Fatalf("unexpected failure verifying chain with allowed critical extension: %v", err)
+		}
+		if len(leafWithCritical.UnhandledCriticalExtensions) != 1 || !leafWithCritical.UnhandledCriticalExtensions[0].Equal(criticalOID) {
+			t.Fatalf("caller certificate was mutated: %v", leafWithCritical.UnhandledCriticalExtensions)
+		}
+	})
+
+	t.Run("allowlisted extension on intermediate", func(t *testing.T) {
+		subWithCritical := *subCert
+		subWithCritical.UnhandledCriticalExtensions = []asn1.ObjectIdentifier{criticalOID}
+		intermediateChain := []*x509.Certificate{leafCert, &subWithCritical, rootCert}
+
+		err := VerifyCertChainWithAllowedCriticalExtensions(intermediateChain, leafKey, true, []asn1.ObjectIdentifier{criticalOID})
+		if err != nil {
+			t.Fatalf("unexpected failure verifying chain with allowed critical extension on intermediate: %v", err)
+		}
+		if len(subWithCritical.UnhandledCriticalExtensions) != 1 || !subWithCritical.UnhandledCriticalExtensions[0].Equal(criticalOID) {
+			t.Fatalf("caller intermediate certificate was mutated: %v", subWithCritical.UnhandledCriticalExtensions)
+		}
+	})
+}

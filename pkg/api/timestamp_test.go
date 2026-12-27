@@ -183,3 +183,21 @@ func TestTimestampResponseHandlerRejectsCertChainOutsideValidity(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAllowedCriticalExtensions(t *testing.T) {
+	oids, err := parseAllowedCriticalExtensions([]string{"1.3.6.1.4.1.311.21.10", "1.2.3.4"})
+	if err != nil {
+		t.Fatalf("unexpected error parsing valid OIDs: %v", err)
+	}
+	if len(oids) != 2 || oids[0].String() != "1.3.6.1.4.1.311.21.10" || oids[1].String() != "1.2.3.4" {
+		t.Fatalf("unexpected parsed OIDs: %v", oids)
+	}
+
+	if _, err := parseAllowedCriticalExtensions([]string{"not-an-oid"}); err == nil {
+		t.Fatal("expected error parsing invalid OID, got nil")
+	}
+
+	if oids, err := parseAllowedCriticalExtensions(nil); err != nil || len(oids) != 0 {
+		t.Fatalf("expected empty allowlist for nil input, got %v, %v", oids, err)
+	}
+}

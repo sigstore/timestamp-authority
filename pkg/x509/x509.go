@@ -42,6 +42,14 @@ var (
 // timestamping certificates. The chain should start with a leaf certificate,
 // followed by any number of intermediates, and end with the root certificate.
 func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceIntermediateEku bool) error {
+	return VerifyCertChainWithAllowedCriticalExtensions(certs, signer, enforceIntermediateEku, nil)
+}
+
+// VerifyCertChainWithAllowedCriticalExtensions is like VerifyCertChain, but
+// ignores the listed critical extensions when verifying the chain. Only the
+// explicitly listed OIDs are ignored; any other unhandled critical extension
+// still causes verification to fail. The input certificates are not modified.
+func VerifyCertChainWithAllowedCriticalExtensions(certs []*x509.Certificate, signer crypto.Signer, enforceIntermediateEku bool, allowedCriticalExtensions []asn1.ObjectIdentifier) error {
 	// Chain must contain at least one CA certificate and a leaf certificate
 	if len(certs) == 0 || certs[0] == nil {
 		return errors.New("certificate chain must contain a leaf certificate")
@@ -56,12 +64,25 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 		return errors.New("signer must not be nil")
 	}
 
+	verifyCerts := certs
+	if len(allowedCriticalExtensions) > 0 {
+		verifyCerts = make([]*x509.Certificate, len(certs))
+		for i, cert := range certs {
+			if cert == nil {
+				continue
+			}
+			cloned := *cert
+			cloned.UnhandledCriticalExtensions = filterAllowedCriticalExtensions(cloned.UnhandledCriticalExtensions, allowedCriticalExtensions)
+			verifyCerts[i] = &cloned
+		}
+	}
+
 	roots := x509.NewCertPool()
-	roots.AddCert(certs[len(certs)-1])
+	roots.AddCert(verifyCerts[len(verifyCerts)-1])
 
 	intermediates := x509.NewCertPool()
-	if len(certs) > 2 {
-		for _, intermediate := range certs[1 : len(certs)-1] {
+	if len(verifyCerts) > 2 {
+		for _, intermediate := range verifyCerts[1 : len(verifyCerts)-1] {
 			intermediates.AddCert(intermediate)
 		}
 	}
@@ -74,7 +95,7 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 			x509.ExtKeyUsageTimeStamping,
 		},
 	}
-	if _, err := leaf.Verify(opts); err != nil {
+	if _, err := verifyCerts[0].Verify(opts); err != nil {
 		return err
 	}
 
@@ -149,4 +170,16 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 	}
 
 	return nil
+}
+
+// filterAllowedCriticalExtensions returns a new slice with the allowed OIDs
+// removed. It never modifies the input slice.
+func filterAllowedCriticalExtensions(unhandled, allowed []asn1.ObjectIdentifier) []asn1.ObjectIdentifier {
+	var filtered []asn1.ObjectIdentifier
+	for _, ext := range unhandled {
+		if !slices.ContainsFunc(allowed, ext.Equal) {
+			filtered = append(filtered, ext)
+		}
+	}
+	return filtered
 }

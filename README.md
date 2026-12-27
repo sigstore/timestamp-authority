@@ -123,6 +123,10 @@ for timestamping. We do not recommend the file signer for production since the s
 
 Note that the default is for `timestamp-server` to enforce that both the leaf certificate *and* any intermediate certificates have extended key usage of timestamping and set as critical. If you wish to disable this enforcement for intermediates, set `--enforce-intermediate-eku=false`.
 
+#### Critical Certificate Extensions
+
+By default, `timestamp-server` rejects certificate chains containing unhandled critical extensions. To allow specific critical extensions, such as `1.3.6.1.4.1.311.21.10` emitted by Microsoft AD CS, pass the repeatable `--allow-critical-extension <OID>` flag. Only the listed OIDs are ignored during chain verification; any other unhandled critical extension still fails verification, and a warning is logged for each allowed OID. Timestamps signed with such a chain may be rejected by Sigstore clients and other verifiers that do not recognize the extension. For example, OpenSSL `ts -verify` reports an unhandled critical extension unless it is configured to ignore it.
+
 ### Certificate Maker
 
 Certificate Maker is a tool for creating RFC 3161 compliant certificate chains for Timestamp Authority. It supports:
