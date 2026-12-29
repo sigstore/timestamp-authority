@@ -16,12 +16,14 @@
 package app
 
 import (
+	"crypto/x509"
 	"fmt"
 	"log"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
-	validator "github.com/go-playground/validator/v10"
 	"github.com/spf13/pflag"
 )
 
@@ -43,12 +45,12 @@ var pflagValueFuncMap map[FlagType]newPFlagValueFunc
 func initializePFlagMap() {
 	pflagValueFuncMap = map[FlagType]newPFlagValueFunc{
 		fileFlag: func() pflag.Value {
-			// this validates that the file exists and can be opened by the current uid
-			return valueFactory(fileFlag, validateString("required,file"), "")
+			// this validates that the path exists and is not a directory
+			return valueFactory(fileFlag, validateFile, "")
 		},
 		urlFlag: func() pflag.Value {
 			// this validates that the string is a valid http/https URL
-			return valueFactory(urlFlag, validateString("required,url,startswith=http|startswith=https"), "")
+			return valueFactory(urlFlag, validateURL, "")
 		},
 		oidFlag: func() pflag.Value {
 			// this validates for an OID, which is a sequence of positive integers separated by periods
@@ -56,7 +58,7 @@ func initializePFlagMap() {
 		},
 		formatFlag: func() pflag.Value {
 			// this validates the output format requested
-			return valueFactory(formatFlag, validateString("required,oneof=json default"), "")
+			return valueFactory(formatFlag, validateFormat, "")
 		},
 		timeoutFlag: func() pflag.Value {
 			// this validates the timeout is >= 0
@@ -116,43 +118,57 @@ func (b *baseValue) Set(s string) error {
 	return nil
 }
 
+// validateFile ensures that the supplied path exists and is not a directory
+func validateFile(v string) error {
+	info, err := os.Stat(v)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", v)
+	}
+	return nil
+}
+
+// validateURL ensures that the supplied string is a valid http/https URL
+func validateURL(v string) error {
+	if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+		return fmt.Errorf("%q is not a valid http or https URL", v)
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return err
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("%q is not a valid http or https URL", v)
+	}
+	return nil
+}
+
 // validateOID ensures that the supplied string is a valid ASN.1 object identifier
 func validateOID(v string) error {
-	o := struct {
-		Oid []string `validate:"dive,numeric"`
-	}{strings.Split(v, ".")}
+	if _, err := x509.ParseOID(v); err != nil {
+		return fmt.Errorf("%q is not a valid OID", v)
+	}
+	return nil
+}
 
-	return useValidator(oidFlag, o)
+// validateFormat ensures that the supplied string is a supported output format
+func validateFormat(v string) error {
+	if v != "json" && v != "default" {
+		return fmt.Errorf("%q is not one of: json, default", v)
+	}
+	return nil
 }
 
 // validateTimeout ensures that the supplied string is a valid time.Duration value >= 0
 func validateTimeout(v string) error {
-	duration, err := time.ParseDuration(v)
+	d, err := time.ParseDuration(v)
 	if err != nil {
 		return err
 	}
-	d := struct {
-		Duration time.Duration `validate:"min=0"`
-	}{duration}
-	return useValidator(timeoutFlag, d)
-}
-
-// validateString returns a function that validates an input string against the specified tag,
-// as defined in the format supported by go-playground/validator
-func validateString(tag string) validationFunc {
-	return func(v string) error {
-		validator := validator.New()
-		return validator.Var(v, tag)
+	if d < 0 {
+		return fmt.Errorf("%q is negative", v)
 	}
-}
-
-// useValidator performs struct level validation on s as defined in the struct's tags using
-// the go-playground/validator library
-func useValidator(flagType FlagType, s any) error {
-	validate := validator.New()
-	if err := validate.Struct(s); err != nil {
-		return fmt.Errorf("error parsing %v flag: %w", flagType, err)
-	}
-
 	return nil
 }
