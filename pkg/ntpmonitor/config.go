@@ -18,10 +18,11 @@ import (
 	// a blank import is recommended by the Go docs
 	// when using embed with byte slices
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 
-	"sigs.k8s.io/yaml"
+	"go.yaml.in/yaml/v3"
 )
 
 //go:embed ntpsync.yaml
@@ -54,10 +55,27 @@ func LoadConfig(path string) (*Config, error) {
 		configData = data
 	}
 
-	var cfg Config
-	if err := yaml.Unmarshal(configData, &cfg); err != nil {
+	cfg, err := parseConfig(configData)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 
+	return cfg, nil
+}
+
+// parseConfig decodes YAML through JSON so that the json tags on Config apply.
+func parseConfig(data []byte) (*Config, error) {
+	var fields map[string]any
+	if err := yaml.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	jsonData, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	var cfg Config
+	if err := json.Unmarshal(jsonData, &cfg); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }

@@ -19,8 +19,6 @@ import (
 	"os"
 	"path"
 	"testing"
-
-	"sigs.k8s.io/yaml"
 )
 
 var yamlData = `
@@ -66,8 +64,8 @@ func TestLoadConfig(t *testing.T) {
 	f.Close()
 
 	// create default config for testing
-	var defaultConfig Config
-	if err = yaml.Unmarshal(defaultConfigData, &defaultConfig); err != nil {
+	defaultConfig, err := parseConfig(defaultConfigData)
+	if err != nil {
 		t.Fatalf("failed to parse default config YAML: %v", err)
 	}
 
@@ -91,7 +89,7 @@ func TestLoadConfig(t *testing.T) {
 		},
 		{
 			configPath:     "ntpsync.yaml",
-			expectedConfig: defaultConfig,
+			expectedConfig: *defaultConfig,
 		},
 	}
 
