@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/go-openapi/runtime"
-	"github.com/pkg/errors"
 
 	"github.com/digitorus/timestamp"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
@@ -70,7 +69,7 @@ func NewTSAClient(o TSAClientOptions) (*client.TimestampAuthority, error) {
 	}
 	certChain, err := signer.NewTimestampingCertWithChain(sv)
 	if err != nil {
-		return nil, errors.Wrap(err, "generating timestamping cert chain")
+		return nil, fmt.Errorf("generating timestamping cert chain: %w", err)
 	}
 	certChainPEM, err := cryptoutils.MarshalCertificatesToPEM(certChain)
 	if err != nil {

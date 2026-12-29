@@ -21,6 +21,7 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -32,7 +33,6 @@ import (
 
 	"github.com/digitorus/timestamp"
 	"github.com/go-openapi/runtime/middleware"
-	"github.com/pkg/errors"
 	ts "github.com/sigstore/timestamp-authority/v2/pkg/generated/restapi/operations/timestamp"
 	"github.com/sigstore/timestamp-authority/v2/pkg/verification"
 )

@@ -22,13 +22,13 @@ import (
 	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/spf13/viper"
 
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
@@ -90,7 +90,7 @@ func NewAPI() (*API, error) {
 	}
 	tsaSignerHash, err := signer.HashToAlg(defaultTSASignerHash)
 	if err != nil {
-		return nil, errors.Wrap(err, "error getting hash")
+		return nil, fmt.Errorf("error getting hash: %w", err)
 	}
 	tsaSigner, err := signer.NewCryptoSigner(ctx, tsaSignerHash,
 		viper.GetString("timestamp-signer"),
@@ -99,7 +99,7 @@ func NewAPI() (*API, error) {
 		viper.GetString("tink-hcvault-token"),
 		viper.GetString("file-signer-key-path"), viper.GetString("file-signer-passwd"))
 	if err != nil {
-		return nil, errors.Wrap(err, "getting new tsa signer")
+		return nil, fmt.Errorf("getting new tsa signer: %w", err)
 	}
 	_, isMLDSASigner := tsaSigner.Public().(*mldsa.PublicKey)
 	if isMLDSASigner && !viper.GetBool("experimental-enable-pqc") {
@@ -129,7 +129,7 @@ func NewAPI() (*API, error) {
 		// Generate an in-memory TSA certificate chain
 		certChain, err = signer.NewTimestampingCertWithChain(tsaSigner)
 		if err != nil {
-			return nil, errors.Wrap(err, "generating timestamping cert chain")
+			return nil, fmt.Errorf("generating timestamping cert chain: %w", err)
 		}
 	}
 

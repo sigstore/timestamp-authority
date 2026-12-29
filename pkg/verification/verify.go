@@ -21,6 +21,7 @@ import (
 	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -29,7 +30,6 @@ import (
 
 	"github.com/digitorus/pkcs7"
 	"github.com/digitorus/timestamp"
-	"github.com/pkg/errors"
 
 	tsx509 "github.com/sigstore/timestamp-authority/v2/pkg/x509"
 )
