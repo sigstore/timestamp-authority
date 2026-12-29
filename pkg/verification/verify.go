@@ -371,11 +371,12 @@ func VerifyTimestampResponse(tsrBytes []byte, artifact io.Reader, opts VerifyOpt
 	return ts, nil
 }
 
-// Verify the TSR's signers do not use SHA-1. The message imprint hash is
-// checked separately, but the CMS signature covers the signed attributes and
-// the TSTInfo digest with the SignerInfo digest algorithm, so a SHA-1 signer
-// would reduce the token to SHA-1 strength regardless of the imprint.
-func verifySignerDigestAlgorithms(p7Message *pkcs7.PKCS7) error {
+// Verify the TSR's signers do not use SHA-1 or RSA-PSS. The message imprint
+// hash is checked separately, but the CMS signature covers the signed
+// attributes and the TSTInfo digest with the SignerInfo digest algorithm, so a
+// SHA-1 signer would reduce the token to SHA-1 strength regardless of the
+// imprint.
+func verifySignerAlgorithms(p7Message *pkcs7.PKCS7) error {
 	for _, signer := range p7Message.Signers {
 		digestAlg := signer.DigestAlgorithm.Algorithm
 		switch {
@@ -389,10 +390,16 @@ func verifySignerDigestAlgorithms(p7Message *pkcs7.PKCS7) error {
 		}
 
 		// pkcs7 verifies ecdsa-with-SHA1 as SHA-1 whatever the digest
-		// algorithm says, so reject the SHA-1 signature OIDs as well.
+		// algorithm says, so reject the SHA-1 signature OIDs as well. It can
+		// also verify RSA-PSS signatures, but timestamps signed with RSA-PSS
+		// aren't supported.
 		sigAlg := signer.DigestEncryptionAlgorithm.Algorithm
-		if sigAlg.Equal(pkcs7.OIDDigestAlgorithmECDSASHA1) || sigAlg.Equal(pkcs7.OIDEncryptionAlgorithmRSASHA1) {
+		switch {
+		case sigAlg.Equal(pkcs7.OIDDigestAlgorithmECDSASHA1),
+			sigAlg.Equal(pkcs7.OIDEncryptionAlgorithmRSASHA1):
 			return fmt.Errorf("TSR signature algorithm %s: %w", sigAlg, ErrWeakHashAlg)
+		case sigAlg.Equal(pkcs7.OIDEncryptionAlgorithmRSAPSS):
+			return errors.New("TSR signature algorithm RSA-PSS is not supported")
 		}
 	}
 	return nil
@@ -405,7 +412,7 @@ func verifyTSRWithChain(ts *timestamp.Timestamp, opts VerifyOpts) (*x509.Certifi
 		return nil, nil, fmt.Errorf("error parsing hashed message: %w", err)
 	}
 
-	if err := verifySignerDigestAlgorithms(p7Message); err != nil {
+	if err := verifySignerAlgorithms(p7Message); err != nil {
 		return nil, nil, err
 	}
 

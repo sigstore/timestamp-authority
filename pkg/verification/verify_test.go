@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -1098,7 +1099,7 @@ func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpectedly failed to parse token: %v", err)
 	}
-	if err := verifySignerDigestAlgorithms(p7Message); err != nil {
+	if err := verifySignerAlgorithms(p7Message); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	for _, sigAlg := range []asn1.ObjectIdentifier{
@@ -1106,8 +1107,70 @@ func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
 		pkcs7.OIDEncryptionAlgorithmRSASHA1,
 	} {
 		p7Message.Signers[0].DigestEncryptionAlgorithm.Algorithm = sigAlg
-		if err := verifySignerDigestAlgorithms(p7Message); !errors.Is(err, ErrWeakHashAlg) {
+		if err := verifySignerAlgorithms(p7Message); !errors.Is(err, ErrWeakHashAlg) {
 			t.Errorf("signature algorithm %s: expected error %v, got %v", sigAlg, ErrWeakHashAlg, err)
+		}
+	}
+}
+
+// pssSigner reports an RSA-PSS algorithm, which makes pkcs7 sign with it.
+type pssSigner struct {
+	*rsa.PrivateKey
+	alg x509.SignatureAlgorithm
+}
+
+func (s pssSigner) X509SignatureAlgorithm() x509.SignatureAlgorithm { return s.alg }
+
+func TestVerifyTimestampResponseRSAPSS(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", err)
+	}
+	certChain, err := signer.NewTimestampingCertWithChain(key)
+	if err != nil {
+		t.Fatalf("failed to create certificate chain: %v", err)
+	}
+	opts := VerifyOpts{
+		TSACertificate: certChain[0],
+		Intermediates:  certChain[1:2],
+		Roots:          certChain[2:],
+	}
+
+	tests := []struct {
+		name        string
+		signer      crypto.Signer
+		signerHash  crypto.Hash
+		expectError bool
+	}{
+		{name: "PKCS #1 v1.5", signer: key, signerHash: crypto.SHA256},
+		{name: "RSA-PSS with SHA-256", signer: pssSigner{key, x509.SHA256WithRSAPSS}, signerHash: crypto.SHA256, expectError: true},
+		{name: "RSA-PSS with SHA-384", signer: pssSigner{key, x509.SHA384WithRSAPSS}, signerHash: crypto.SHA384, expectError: true},
+		{name: "RSA-PSS with SHA-512", signer: pssSigner{key, x509.SHA512WithRSAPSS}, signerHash: crypto.SHA512, expectError: true},
+	}
+	for _, tc := range tests {
+		for _, tsHasCerts := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, certificate in response: %t", tc.name, tsHasCerts), func(t *testing.T) {
+				digest := sha256.Sum256([]byte("TestRequest"))
+				tsTemplate := timestamp.Timestamp{
+					HashAlgorithm:     crypto.SHA256,
+					HashedMessage:     digest[:],
+					Time:              time.Now(),
+					Policy:            tsx509.PolicyOID,
+					AddTSACertificate: tsHasCerts,
+				}
+				resp, err := tsTemplate.CreateResponseWithOpts(certChain[0], tc.signer, tc.signerHash)
+				if err != nil {
+					t.Fatalf("failed to create timestamp response: %v", err)
+				}
+
+				_, err = VerifyTimestampResponse(resp, strings.NewReader("TestRequest"), opts)
+				if !tc.expectError && err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+				if tc.expectError && (err == nil || !strings.Contains(err.Error(), "RSA-PSS is not supported")) {
+					t.Errorf("expected an RSA-PSS error, got %v", err)
+				}
+			})
 		}
 	}
 }
