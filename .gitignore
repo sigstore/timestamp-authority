@@ -1,16 +1,12 @@
 .vscode/*
 *~
 dist/*
-timestampCLIImagerefs
 timestampServerImagerefs
-fetchTSAImagerefs
 *.tsr
-hack/tools/bin/*
 bin/
 request.tsq
 response.tsr
 request.json
 myblob
 ts_chain.pem
-enc-keyset.cfg
 chain.crt.pem

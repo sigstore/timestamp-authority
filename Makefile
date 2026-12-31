@@ -13,68 +13,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-.PHONY: all test clean clean-gen lint gosec ldflags ko-local
+.PHONY: all timestamp-server test lint gosec ko-local up clean help
 
-all: timestamp-cli timestamp-server
+all: timestamp-server
 
-GENSRC = pkg/generated/client/%.go pkg/generated/models/%.go pkg/generated/restapi/%.go
-OPENAPIDEPS = openapi.yaml
-SRCS = $(shell find cmd -iname "*.go") $(shell find pkg -iname "*.go"|grep -v pkg/generated) pkg/generated/restapi/configure_timestamp_server.go $(GENSRC)
-TOOLS_DIR := hack/tools
-TOOLS_BIN_DIR := $(abspath $(TOOLS_DIR)/bin)
-
-# Set version variables for LDFLAGS
 GIT_VERSION ?= $(shell git describe --tags --always --dirty)
 GIT_HASH ?= $(shell git rev-parse HEAD)
-DATE_FMT = +%Y-%m-%dT%H:%M:%SZ
-SOURCE_DATE_EPOCH ?= $(shell git log -1 --pretty=%ct)
-ifdef SOURCE_DATE_EPOCH
-    BUILD_DATE ?= $(shell date -u -d "@$(SOURCE_DATE_EPOCH)" "$(DATE_FMT)" 2>/dev/null || date -u -r "$(SOURCE_DATE_EPOCH)" "$(DATE_FMT)" 2>/dev/null || date -u "$(DATE_FMT)")
-else
-    BUILD_DATE ?= $(shell date "$(DATE_FMT)")
-endif
-GIT_TREESTATE = "clean"
-DIFF = $(shell git diff --quiet >/dev/null 2>&1; if [ $$? -eq 1 ]; then echo "1"; fi)
-ifeq ($(DIFF), 1)
-    GIT_TREESTATE = "dirty"
-endif
 
-# Binaries
-SWAGGER := $(TOOLS_BIN_DIR)/swagger
 ZIZMOR ?= $(shell grep FROM Dockerfile.zizmor | cut -d' ' -f 2)
 
-LDFLAGS=-buildid= \
-				-X sigs.k8s.io/release-utils/version.gitVersion=$(GIT_VERSION) \
-				-X sigs.k8s.io/release-utils/version.gitCommit=$(GIT_HASH) \
-				-X sigs.k8s.io/release-utils/version.gitTreeState=$(GIT_TREESTATE) \
-				-X sigs.k8s.io/release-utils/version.buildDate=$(BUILD_DATE)
-
-CLI_LDFLAGS=$(LDFLAGS)
-SERVER_LDFLAGS=$(LDFLAGS)
-
-ldflags: ## Print ldflags
-	@echo $(SERVER_LDFLAGS)
-
 ko-local: ## Build container images locally using ko
-	KO_DOCKER_REPO=ko.local LDFLAGS="$(SERVER_LDFLAGS)" GIT_HASH=$(GIT_HASH) GIT_VERSION=$(GIT_VERSION) \
+	KO_DOCKER_REPO=ko.local \
 	ko publish --base-import-paths \
 		--tags $(GIT_VERSION) --tags $(GIT_HASH) --image-refs timestampServerImagerefs \
-		github.com/sigstore/timestamp-authority/v2/cmd/timestamp-server
-	KO_DOCKER_REPO=ko.local LDFLAGS="$(CLI_LDFLAGS)" GIT_HASH=$(GIT_HASH) GIT_VERSION=$(GIT_VERSION) \
-	ko publish --base-import-paths \
-		--tags $(GIT_VERSION) --tags $(GIT_HASH) --image-refs timestampCLIImagerefs \
-		github.com/sigstore/timestamp-authority/v2/cmd/timestamp-cli
-
-$(GENSRC): $(SWAGGER) $(OPENAPIDEPS)
-	$(SWAGGER) generate client -f openapi.yaml -q -r COPYRIGHT.txt -t pkg/generated
-	$(SWAGGER) generate server -f openapi.yaml -q -r COPYRIGHT.txt -t pkg/generated --exclude-main -A timestamp_server --flag-strategy=pflag
-
-.PHONY: validate-openapi
-validate-openapi: $(SWAGGER) ## Validate OpenAPI spec
-	$(SWAGGER) validate openapi.yaml
-
-# this exists to override pattern match rule above since this file is in the generated directory but should not be treated as generated code
-pkg/generated/restapi/configure_timestamp_server.go: $(OPENAPIDEPS)
+		github.com/sigstore/timestamp-authority/v3/cmd/timestamp-server
 
 lint: ## Go linting
 	docker run -t --rm -v $(PWD):/app -w /app \
@@ -88,37 +40,18 @@ lint: ## Go linting
 gosec: ## Run gosec
 	$(GOBIN)/gosec ./...
 
-gen: $(GENSRC) ## Generate code from OpenAPI spec
+timestamp-server: ## Build the TSA server
+	CGO_ENABLED=0 go build -trimpath -ldflags=-buildid= -o bin/timestamp-server ./cmd/timestamp-server
 
-.PHONY : timestamp-cli
-timestamp-cli: $(SRCS) ## Build the TSA CLI
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(CLI_LDFLAGS)" -o bin/timestamp-cli ./cmd/timestamp-cli
-
-timestamp-server: $(SRCS) ## Build the TSA server
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(SERVER_LDFLAGS)" -o bin/timestamp-server ./cmd/timestamp-server
-
-test: timestamp-cli ## Run tests
+test: ## Run tests
 	go test ./...
 
 clean: ## Clean all builds
 	rm -rf dist
-	rm -rf hack/tools/bin
-	rm -rf bin/timestamp-cli bin/timestamp-server
-
-clean-gen: clean ## Clean generated code
-	rm -rf $(shell find pkg/generated -iname "*.go"|grep -v pkg/generated/restapi/configure_timestamp_server.go)
+	rm -rf bin/timestamp-server
 
 up: ## Run the TSA with Docker Compose
-	docker compose -f docker-compose.yml build --build-arg SERVER_LDFLAGS="$(SERVER_LDFLAGS)"
-	docker compose -f docker-compose.yml up
-
-
-## --------------------------------------
-## Tooling Binaries
-## --------------------------------------
-
-$(SWAGGER): $(TOOLS_DIR)/go.mod
-	cd $(TOOLS_DIR); go build -trimpath -tags=tools -o $(TOOLS_BIN_DIR)/swagger github.com/go-swagger/go-swagger/cmd/swagger
+	docker compose -f docker-compose.yml up --build
 
 ##################
 # help

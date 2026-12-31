@@ -47,27 +47,9 @@ builds:
       - -trimpath
     mod_timestamp: '{{ .CommitTimestamp }}'
     ldflags:
-      - "{{ .Env.LDFLAGS }}"
-
-  - id: timestamp-cli
-    binary: timestamp-cli-{{ .Os }}-{{ .Arch }}
-    no_unique_dist_dir: true
-    main: ./cmd/timestamp-cli
-    goos:
-      - linux
-      - darwin
-      - windows
-    goarch:
-      - amd64
-      - arm64
-    ignore:
-      - goos: windows
-        goarch: arm64
-    flags:
-      - -trimpath
-    mod_timestamp: '{{ .CommitTimestamp }}'
-    ldflags:
-      - "{{ .Env.LDFLAGS }}"
+      - -buildid=
+      - -X github.com/sigstore/timestamp-authority/v3/internal/buildinfo.commit={{ .FullCommit }}
+      - -X github.com/sigstore/timestamp-authority/v3/internal/buildinfo.date={{ .CommitDate }}
 
 archives:
   - formats: [ "binary" ]

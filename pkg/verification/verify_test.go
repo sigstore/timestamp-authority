@@ -19,9 +19,11 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -31,117 +33,254 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/digitorus/pkcs7"
 	"github.com/digitorus/timestamp"
-	"github.com/sigstore/sigstore/pkg/cryptoutils"
-	"github.com/sigstore/sigstore/pkg/signature"
-	"github.com/sigstore/timestamp-authority/v2/pkg/client/mock"
-	tsatimestamp "github.com/sigstore/timestamp-authority/v2/pkg/generated/client/timestamp"
-	"github.com/sigstore/timestamp-authority/v2/pkg/signer"
-	tsx509 "github.com/sigstore/timestamp-authority/v2/pkg/x509"
-	"github.com/sigstore/timestamp-authority/v2/pkg/x509/testutils"
+
+	"github.com/sigstore/timestamp-authority/v3/internal/testcert"
+	tsx509 "github.com/sigstore/timestamp-authority/v3/pkg/x509"
 )
 
-func TestVerifyArtifactHashedMessages(t *testing.T) {
-	c, err := mock.NewTSAClient(mock.TSAClientOptions{Time: time.Now()})
+const message = "TestRequest"
+
+// respond returns a timestamp response for message. Edits change what is signed.
+func respond(t *testing.T, leaf *x509.Certificate, key crypto.Signer, signerHash crypto.Hash, edits ...func(*timestamp.Timestamp)) []byte {
+	t.Helper()
+	digest := sha256.Sum256([]byte(message))
+	ts := timestamp.Timestamp{
+		HashAlgorithm:     crypto.SHA256,
+		HashedMessage:     digest[:],
+		Time:              time.Now(),
+		Policy:            tsx509.PolicyOID,
+		AddTSACertificate: true,
+	}
+	for _, edit := range edits {
+		edit(&ts)
+	}
+	resp, err := ts.CreateResponseWithOpts(leaf, key, signerHash)
 	if err != nil {
-		t.Fatalf("unexpected error creating client: %v", err)
+		t.Fatalf("failed to create timestamp response: %v", err)
 	}
+	return resp
+}
 
-	type test struct {
-		message              string
-		forceError           bool
-		expectedErrorMessage string
+// respondRaw returns a timestamp response for a digest and adds extra
+// certificates before the signer's. It doesn't use the timestamp library, which
+// refuses SHA-1 digests and certificates that aren't from the signer's chain.
+func respondRaw(t *testing.T, leaf *x509.Certificate, key crypto.Signer, hash asn1.ObjectIdentifier, digest []byte, extra ...*x509.Certificate) []byte {
+	t.Helper()
+	type imprint struct {
+		Hash   pkix.AlgorithmIdentifier
+		Digest []byte
 	}
-
-	tests := []test{
-		{
-			message: "valid local artifact",
-		},
-		{
-			message: "nonexistent local artifact",
-		},
-		{
-			message: "valid local artifact with hash algorithm",
-		},
-		{
-			message: "valid oid",
-		},
-		{
-			message: "MIIEbjADAgEAMIIEZQYJKoZIhvcNAQcCoIIEVjCCBFICAQExDTALBglghkgBZQMEAgEwgdQGCyqGSIb3DQEJEAEEoIHEBIHBMIG+AgEBBgkrBgEEAYO/MAIwMTANBglghkgBZQMEAgEFAAQgN94hMnpq0onyUi7r1zJHNiLT1/spX8MU2GBN9AdMe6wCFQDS6RL1iVlmlkwJzmpS2EH0cuX8sxgTMjAyMjExMDMxNzQyNDIrMDEwMDADAgEBAhRKnQszZjzcgJkpE8LCbmbF0s1jPaA0pDIwMDEOMAwGA1UEChMFbG9jYWwxHjAcBgNVBAMTFVRlc3QgVFNBIFRpbWVzdGFtcGluZ6CCAckwggHFMIIBaqADAgECAhRHCu9dHKS97mFo1cH5neJubRibujAKBggqhkjOPQQDAjAoMQ4wDAYDVQQKEwVsb2NhbDEWMBQGA1UEAxMNVGVzdCBUU0EgUm9vdDAeFw0yMjExMDMxMTUzMThaFw0zMTExMDMxMTU2MThaMDAxDjAMBgNVBAoTBWxvY2FsMR4wHAYDVQQDExVUZXN0IFRTQSBUaW1lc3RhbXBpbmcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATo3W6NQrpx5D8z5IvgD2DlAgoJMF4KPY9Pj4UfFhfOq029ryszXp3460Z7N+x86bDvyjVrHaeiPnl1HO9Q52zso2owaDAOBgNVHQ8BAf8EBAMCB4AwHQYDVR0OBBYEFHSIhDdTGIsodML/iUOhx7hgo/K7MB8GA1UdIwQYMBaAFBoZYijuouZCvKDtBd0eCyaU2HWoMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMIMAoGCCqGSM49BAMCA0kAMEYCIQCmPVr5kwYe4Jg9PGO6apgfzSrKAtESgNHpAbE3iIvJhQIhAJIGNxshJcC8LXHRrVWM77no3d3GguSvR01OAPZwE2pqMYIBmDCCAZQCAQEwQDAoMQ4wDAYDVQQKEwVsb2NhbDEWMBQGA1UEAxMNVGVzdCBUU0EgUm9vdAIURwrvXRykve5haNXB+Z3ibm0Ym7owCwYJYIZIAWUDBAIBoIHqMBoGCSqGSIb3DQEJAzENBgsqhkiG9w0BCRABBDAcBgkqhkiG9w0BCQUxDxcNMjIxMTAzMTY0MjQyWjAvBgkqhkiG9w0BCQQxIgQgrKbkOizzGoAudPhAnW5Qny788Kcd++VQwPrCMhg4MTEwfQYLKoZIhvcNAQkQAi8xbjBsMGowaAQgXqxJD0nAgg6en9P1bRrU7+6tzxOMn3YThreg7uR6T7EwRDAspCowKDEOMAwGA1UEChMFbG9jYWwxFjAUBgNVBAMTDVRlc3QgVFNBIFJvb3QCFEcK710cpL3uYWjVwfmd4m5tGJu6MAoGCCqGSM49BAMCBEcwRQIgQkc2BxMjnUMzqBDYzUiw10LoCIZ9Zmp1E0Hl6E+9mzwCIQDp2lD826Du5Ss4pNG/TksDknTUJfKvrLc2ex+x+W3VHg==",
-		},
-		{
-			expectedErrorMessage: "hashed messages don't match",
-			forceError:           true,
-		},
+	info, err := asn1.Marshal(struct {
+		Version int
+		Policy  asn1.ObjectIdentifier
+		Imprint imprint
+		Serial  int
+		Time    time.Time `asn1:"generalized"`
+	}{1, tsx509.PolicyOID, imprint{pkix.AlgorithmIdentifier{Algorithm: hash}, digest}, 1, time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
 	}
+	signed, err := pkcs7.NewSignedData(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	signed.SetContentType(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4})
+	for _, cert := range extra {
+		signed.AddCertificate(cert)
+	}
+	if err := signed.AddSigner(leaf, key, pkcs7.SignerInfoConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := signed.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := asn1.Marshal(struct {
+		Status struct{ Status int }
+		Token  asn1.RawValue
+	}{Token: asn1.RawValue{FullBytes: token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
 
-	for _, tc := range tests {
-		tsq, err := timestamp.CreateRequest(strings.NewReader(tc.message), &timestamp.RequestOptions{
-			Hash:         crypto.SHA256,
-			Certificates: true,
+func TestVerifyTimestampResponse(t *testing.T) {
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	other := testcert.Chain(t, key)
+	policy, nonce := asn1.ObjectIdentifier{1, 2, 3, 4, 5}, big.NewInt(42)
+	root := testcert.CA(t, "root", testcert.ECDSA(t))
+	expiredCA := testcert.Intermediate(t, root, testcert.ECDSA(t), func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) })
+	expired := []*x509.Certificate{testcert.TSA(t, expiredCA, key), expiredCA.Cert, root.Cert}
+	uncritical := testcert.Chain(t, key, func(c *x509.Certificate) {
+		c.ExtraExtensions = []pkix.Extension{testcert.EKU(t, false, tsx509.EKUTimestampingOID)}
+	})
+	extraEKU := testcert.Chain(t, key, func(c *x509.Certificate) {
+		c.ExtraExtensions = []pkix.Extension{testcert.EKU(t, true, tsx509.EKUTimestampingOID, asn1.ObjectIdentifier{1, 2, 3, 4, 5})}
+	})
+	hashed := func(hash crypto.Hash) func(*timestamp.Timestamp) {
+		return func(ts *timestamp.Timestamp) {
+			h := hash.New()
+			h.Write([]byte(message))
+			ts.HashAlgorithm, ts.HashedMessage = hash, h.Sum(nil)
+		}
+	}
+	withPolicy := func(ts *timestamp.Timestamp) { ts.Policy = policy }
+	withNonce := func(ts *timestamp.Timestamp) { ts.Nonce = nonce }
+	halfAnHourAgo := func(ts *timestamp.Timestamp) { ts.Time = time.Now().Add(-30 * time.Minute) }
+
+	for _, tc := range []struct {
+		name     string
+		chain    []*x509.Certificate // chain if nil
+		edit     func(*timestamp.Timestamp)
+		artifact string // message if empty
+		opts     VerifyOpts
+		wantErr  string // empty if the response is good
+	}{
+		{name: "minimal"},
+		{name: "SHA-384 imprint", edit: hashed(crypto.SHA384)},
+		{name: "SHA-512 imprint", edit: hashed(crypto.SHA512)},
+		{name: "another artifact", artifact: message + "XXX", wantErr: "hashed messages don't match"},
+		{name: "expected policy", edit: withPolicy, opts: VerifyOpts{OID: policy}},
+		{name: "another policy", opts: VerifyOpts{OID: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 3}}, wantErr: "OID content does not match"},
+		{name: "shorter policy", edit: withPolicy, opts: VerifyOpts{OID: policy[:4]}, wantErr: "OID lengths do not match"},
+		{name: "post-quantum policy", edit: func(ts *timestamp.Timestamp) { ts.Policy = tsx509.PolicyOIDPQC }, wantErr: "requires an ML-DSA certificate chain"},
+		{name: "expected nonce", edit: withNonce, opts: VerifyOpts{Nonce: nonce}},
+		{name: "another nonce", edit: withNonce, opts: VerifyOpts{Nonce: big.NewInt(43)}, wantErr: "does not match TSR nonce"},
+		{name: "no nonce", opts: VerifyOpts{Nonce: nonce}, wantErr: "does not contain a nonce"},
+		{name: "expected common name", opts: VerifyOpts{CommonName: "tsa"}},
+		{name: "another common name", opts: VerifyOpts{CommonName: "root"}, wantErr: "does not match the provided Common Name"},
+		{name: "expected certificate", opts: VerifyOpts{TSACertificate: chain[0]}},
+		{name: "another certificate for the same key", opts: VerifyOpts{TSACertificate: other[0]}, wantErr: "does not match the provided TSA certificate"},
+		{name: "another root", opts: VerifyOpts{Roots: other[2:]}, wantErr: "unknown authority"},
+		{name: "chain expired since", chain: expired, edit: halfAnHourAgo},
+		{name: "chain expired before", chain: expired, wantErr: "expired"},
+		{name: "EKU not critical", chain: uncritical, wantErr: "must set EKU to critical"},
+		{name: "extra EKU", chain: extraEKU, wantErr: "expected only one"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.chain == nil {
+				tc.chain = chain
+			}
+			if tc.edit == nil {
+				tc.edit = func(*timestamp.Timestamp) {}
+			}
+			if tc.artifact == "" {
+				tc.artifact = message
+			}
+			tc.opts.Intermediates = tc.chain[1:2]
+			if tc.opts.Roots == nil {
+				tc.opts.Roots = tc.chain[2:]
+			}
+			ts, err := VerifyTimestampResponse(respond(t, tc.chain[0], key, crypto.SHA256, tc.edit), strings.NewReader(tc.artifact), tc.opts)
+			if tc.wantErr == "" && (err != nil || ts == nil) {
+				t.Errorf("got %v, %v", ts, err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || ts != nil) {
+				t.Errorf("got %v, %v, want error %q", ts, err, tc.wantErr)
+			}
 		})
-		if err != nil {
-			t.Fatalf("unexpected error creating request: %v", err)
-		}
+	}
+}
 
-		chain, err := c.Timestamp.GetTimestampCertChain(nil)
-		if err != nil {
-			t.Fatalf("unexpected error getting timestamp chain: %v", err)
-		}
+// If a bit in the response changes, verification must fail or return the same
+// timestamp. If the response has a certificate, the parser already checks the
+// signature, so this test also runs without one.
+func TestVerifyTimestampResponseTampered(t *testing.T) {
+	for name, withCert := range map[string]bool{"with the certificate": true, "without the certificate": false} {
+		t.Run(name, func(t *testing.T) { testTampered(t, withCert) })
+	}
+}
 
-		params := tsatimestamp.NewGetTimestampResponseParams()
-		params.SetTimeout(5 * time.Second)
-		params.Request = io.NopCloser(bytes.NewReader(tsq))
+func testTampered(t *testing.T, withCert bool) {
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	resp := respond(t, chain[0], key, crypto.SHA256, func(ts *timestamp.Timestamp) { ts.AddTSACertificate = withCert })
+	opts := VerifyOpts{TSACertificate: chain[0], Intermediates: chain[1:2], Roots: chain[2:]}
+	want, err := VerifyTimestampResponse(resp, strings.NewReader(message), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range resp {
+		tampered := bytes.Clone(resp)
+		tampered[i] ^= 1
+		got, err := VerifyTimestampResponse(tampered, strings.NewReader(message), opts)
+		if err == nil && (!got.Time.Equal(want.Time) || got.SerialNumber.Cmp(want.SerialNumber) != 0 || !got.Policy.Equal(want.Policy) || !bytes.Equal(got.HashedMessage, want.HashedMessage)) {
+			t.Errorf("byte %d of %d: accepted a changed timestamp", i, len(resp))
+		}
+	}
+}
 
-		var respBytes bytes.Buffer
-		_, _, err = c.Timestamp.GetTimestampResponse(params, &respBytes)
-		if err != nil {
-			t.Fatalf("unexpected error getting timestamp response: %v", err)
+func TestVerifyTimestampResponseMalformed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resp    []byte
+		wantErr string
+	}{
+		"rejection with badAlg":   {[]byte{0x30, 9, 0x30, 7, 2, 1, 2, 3, 2, 7, 0x80}, "the request is rejected"},
+		"granted without a token": {[]byte{0x30, 5, 0x30, 3, 2, 1, 0}, "timestamp response is not valid"},
+		"garbage":                 {[]byte("x"), "error parsing response"},
+		"empty":                   {nil, "error parsing response"},
+	} {
+		if ts, err := VerifyTimestampResponse(tc.resp, strings.NewReader(message), VerifyOpts{}); ts != nil || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: got %v, %v, want error %q", name, ts, err, tc.wantErr)
 		}
+	}
+}
 
-		certs, err := cryptoutils.UnmarshalCertificatesFromPEM([]byte(chain.Payload))
-		if err != nil {
-			t.Fatal("unexpected error while parsing test certificates from PEM file")
-		}
+func TestVerifyTimestampResponseSHA1Imprint(t *testing.T) {
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	digest := sha1.Sum([]byte(message))
+	resp := respondRaw(t, chain[0], key, pkcs7.OIDDigestAlgorithmSHA1, digest[:])
+	opts := VerifyOpts{Intermediates: chain[1:2], Roots: chain[2:]}
+	if _, err := VerifyTimestampResponse(resp, strings.NewReader(message), opts); !errors.Is(err, ErrWeakHashAlg) {
+		t.Errorf("expected error %v, got %v", ErrWeakHashAlg, err)
+	}
+}
 
-		if len(certs) != 3 {
-			t.Fatalf("expected three certificates (one leaf, one intermediate, and one root), received %d", len(certs))
-		}
+func TestVerifyTimestampResponseEmbeddedChain(t *testing.T) {
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	resp := respond(t, chain[0], key, crypto.SHA256, func(ts *timestamp.Timestamp) { ts.Certificates = chain[1:] })
+	if _, err := VerifyTimestampResponse(resp, strings.NewReader(message), VerifyOpts{Roots: chain[2:]}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	// A root certificate in the response must not be trusted.
+	if _, err := VerifyTimestampResponse(resp, strings.NewReader(message), VerifyOpts{Roots: testcert.Chain(t, key)[2:]}); err == nil {
+		t.Error("expected an error with another root")
+	}
+}
 
-		opts := VerifyOpts{
-			Intermediates:  certs[1:2],
-			Roots:          certs[2:],
-			TSACertificate: certs[0],
-		}
+func TestVerifyTimestampResponseUnreadableArtifact(t *testing.T) {
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	artifact := io.MultiReader(strings.NewReader(message), iotest.ErrReader(errors.New("read error")))
+	_, err := VerifyTimestampResponse(respond(t, chain[0], key, crypto.SHA256), artifact, VerifyOpts{Intermediates: chain[1:2], Roots: chain[2:]})
+	if err == nil || !strings.Contains(err.Error(), "read error") {
+		t.Errorf("got error %v", err)
+	}
+}
 
-		ts, err := VerifyTimestampResponse(respBytes.Bytes(), strings.NewReader(tc.message), opts)
-		if err != nil {
-			t.Errorf("VerifyTimestampResponse failed to verify the timestamp: %v", err)
-		}
-		if ts == nil {
-			t.Error("VerifyTimestampResponse did not return the parsed timestamp as expected")
-		}
-
-		if tc.forceError {
-			// Force hashed message error mismatch
-			msg := tc.message + "XXX"
-			ts, err := VerifyTimestampResponse(respBytes.Bytes(), strings.NewReader(msg), opts)
-			if err == nil {
-				t.Error("expected error message when verifying the timestamp response")
-			}
-			if err != nil && err.Error() != tc.expectedErrorMessage {
-				t.Errorf("expected error message when verifying the timestamp response: %s got %s", tc.expectedErrorMessage, err.Error())
-			}
-			if ts != nil {
-				t.Errorf("expected VerifyTimestampResponse to return a nil Timestamp object")
-			}
-		}
+func TestVerifyTimestampResponseMLDSA(t *testing.T) {
+	key := testcert.MLDSA(t)
+	chain := testcert.Chain(t, key)
+	opts := VerifyOpts{Intermediates: chain[1:2], Roots: chain[2:]}
+	pqc := func(ts *timestamp.Timestamp) { ts.Policy = tsx509.PolicyOIDPQC }
+	if _, err := VerifyTimestampResponse(respond(t, chain[0], key, crypto.SHA512, pqc), strings.NewReader(message), opts); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	_, err := VerifyTimestampResponse(respond(t, chain[0], key, crypto.SHA512), strings.NewReader(message), opts)
+	if err == nil || !strings.Contains(err.Error(), "does not support ML-DSA") {
+		t.Errorf("with the policy for other keys: got error %v", err)
 	}
 }
 
@@ -324,62 +463,7 @@ func TestVerifyLeafCertRejectsCACertificate(t *testing.T) {
 // A leaf whose key usage does not permit signing must not be accepted as a
 // TSA signer, even when it chains to a trusted root with the timestamping EKU.
 func TestVerifyTimestampResponseLeafKeyUsage(t *testing.T) {
-	rootCert, rootKey, err := testutils.GenerateRootCa()
-	if err != nil {
-		t.Fatalf("failed to generate root: %v", err)
-	}
-	subCert, subKey, err := testutils.GenerateSubordinateCa(rootCert, rootKey)
-	if err != nil {
-		t.Fatalf("failed to generate intermediate: %v", err)
-	}
-	opts := VerifyOpts{
-		Roots:         []*x509.Certificate{rootCert},
-		Intermediates: []*x509.Certificate{subCert},
-	}
-
-	timestampExt, err := asn1.Marshal([]asn1.ObjectIdentifier{tsx509.EKUTimestampingOID})
-	if err != nil {
-		t.Fatalf("failed to marshal EKU: %v", err)
-	}
-
-	createResponse := func(keyUsage x509.KeyUsage) []byte {
-		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatalf("failed to generate key: %v", err)
-		}
-		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "Test TSA Timestamping Leaf"},
-			NotBefore:    time.Now().Add(-1 * time.Minute),
-			NotAfter:     time.Now().Add(time.Hour),
-			KeyUsage:     keyUsage,
-			ExtraExtensions: []pkix.Extension{
-				{Id: EKUOID, Critical: true, Value: timestampExt},
-			},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, template, subCert, priv.Public(), subKey)
-		if err != nil {
-			t.Fatalf("failed to create leaf: %v", err)
-		}
-		leaf, err := x509.ParseCertificate(der)
-		if err != nil {
-			t.Fatalf("failed to parse leaf: %v", err)
-		}
-
-		digest := sha256.Sum256([]byte("TestRequest"))
-		tsTemplate := timestamp.Timestamp{
-			HashAlgorithm:     crypto.SHA256,
-			HashedMessage:     digest[:],
-			Time:              time.Now(),
-			Policy:            tsx509.PolicyOID,
-			AddTSACertificate: true,
-		}
-		resp, err := tsTemplate.CreateResponseWithOpts(leaf, priv, crypto.SHA256)
-		if err != nil {
-			t.Fatalf("failed to create timestamp response: %v", err)
-		}
-		return resp
-	}
+	key := testcert.ECDSA(t)
 
 	tests := []struct {
 		name      string
@@ -394,7 +478,9 @@ func TestVerifyTimestampResponseLeafKeyUsage(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := VerifyTimestampResponse(createResponse(tc.keyUsage), strings.NewReader("TestRequest"), opts)
+			chain := testcert.Chain(t, key, func(c *x509.Certificate) { c.KeyUsage = tc.keyUsage })
+			opts := VerifyOpts{Roots: chain[2:], Intermediates: chain[1:2]}
+			_, err := VerifyTimestampResponse(respond(t, chain[0], key, crypto.SHA256), strings.NewReader(message), opts)
 			if tc.expectErr {
 				if err == nil || !strings.Contains(err.Error(), "key usage") {
 					t.Fatalf("expected a key usage error, got %v", err)
@@ -634,23 +720,9 @@ func TestVerifyIntermediateExtendedKeyUsage(t *testing.T) {
 }
 
 func TestVerifyPolicyOIDMatchesSignerKeyType(t *testing.T) {
-	ecdsaRootCert, ecdsaRootKey, err := testutils.GenerateRootCa()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ecdsaLeafCert, _, err := testutils.GenerateLeafCert(ecdsaRootCert, ecdsaRootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	mldsaRootCert, mldsaRootKey, err := testutils.GenerateMLDSARootCa()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mldsaLeafCert, _, err := testutils.GenerateMLDSALeafCert(mldsaRootCert, mldsaRootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ecdsaChain, mldsaChain := testcert.Chain(t, testcert.ECDSA(t)), testcert.Chain(t, testcert.MLDSA(t))
+	ecdsaLeafCert, ecdsaRootCert := ecdsaChain[0], ecdsaChain[2]
+	mldsaLeafCert, mldsaRootCert := mldsaChain[0], mldsaChain[2]
 
 	customOID := asn1.ObjectIdentifier{1, 2, 3, 4, 5}
 
@@ -668,6 +740,7 @@ func TestVerifyPolicyOIDMatchesSignerKeyType(t *testing.T) {
 		{"custom OID with classical signer", customOID, ecdsaLeafCert, [][]*x509.Certificate{{ecdsaLeafCert, ecdsaRootCert}}, false},
 		{"custom OID with ML-DSA signer", customOID, mldsaLeafCert, [][]*x509.Certificate{{mldsaLeafCert, mldsaRootCert}}, false},
 		{"non-PQC OID with classical signer and ML-DSA root", tsx509.PolicyOID, ecdsaLeafCert, [][]*x509.Certificate{{ecdsaLeafCert, mldsaRootCert}}, true},
+		{"non-PQC OID with a classical root and an ML-DSA root", tsx509.PolicyOID, ecdsaLeafCert, [][]*x509.Certificate{{ecdsaLeafCert, mldsaRootCert}, {ecdsaLeafCert, ecdsaRootCert}}, false},
 		{"PQC OID with with ML-DSA signer and classical root", tsx509.PolicyOIDPQC, mldsaLeafCert, [][]*x509.Certificate{{mldsaLeafCert, ecdsaRootCert}}, true},
 	}
 
@@ -684,81 +757,21 @@ func TestVerifyPolicyOIDMatchesSignerKeyType(t *testing.T) {
 	}
 }
 
-func createCertChainAndSigner() ([]*x509.Certificate, *signature.ECDSASignerVerifier, error) {
-	sv, _, err := signature.NewECDSASignerVerifier(elliptic.P256(), rand.Reader, crypto.SHA256)
+func createSignedTimestamp(t *testing.T, certChain []*x509.Certificate, key crypto.Signer, tsHasCerts bool) *timestamp.Timestamp {
+	t.Helper()
+	ts, err := timestamp.ParseResponse(respond(t, certChain[0], key, crypto.SHA256, func(ts *timestamp.Timestamp) { ts.AddTSACertificate = tsHasCerts }))
 	if err != nil {
-		return nil, nil, fmt.Errorf("expected NewECDSASignerVerifier to return a signer verifier: %v", err)
+		t.Fatalf("failed to parse timestamp response: %v", err)
 	}
-
-	certChain, err := signer.NewTimestampingCertWithChain(sv)
-	if err != nil {
-		return nil, nil, fmt.Errorf("expected NewTimestampingCertWithChain to return a certificate chain: %v", err)
-	}
-	if len(certChain) != 3 {
-		return nil, nil, fmt.Errorf("expected the certificate chain to have three certificates: %v", err)
-	}
-
-	return certChain, sv, nil
-}
-
-func createSignedTimestamp(certChain []*x509.Certificate, sv *signature.ECDSASignerVerifier, tsHasCerts bool) (*timestamp.Timestamp, error) {
-	tsq, err := timestamp.CreateRequest(strings.NewReader("TestRequest"), &timestamp.RequestOptions{
-		Hash:         crypto.SHA256,
-		Certificates: tsHasCerts,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("unexpectedly failed to create timestamp request: %v", err)
-	}
-
-	req, err := timestamp.ParseRequest([]byte(tsq))
-	if err != nil {
-		return nil, fmt.Errorf("unexpectedly failed to parse timestamp request: %v", err)
-	}
-
-	tsTemplate := timestamp.Timestamp{
-		HashAlgorithm:     req.HashAlgorithm,
-		HashedMessage:     req.HashedMessage,
-		Time:              time.Now(),
-		Policy:            tsx509.PolicyOID,
-		Ordering:          false,
-		Qualified:         false,
-		AddTSACertificate: req.Certificates,
-		ExtraExtensions:   req.Extensions,
-	}
-
-	resp, err := tsTemplate.CreateResponseWithOpts(certChain[0], sv, crypto.SHA256)
-	if err != nil {
-		return nil, fmt.Errorf("unexpectedly failed to create timestamp response: %v", err)
-	}
-
-	ts, err := timestamp.ParseResponse(resp)
-	if err != nil {
-		return nil, fmt.Errorf("unexpectedly failed to parse timestamp response: %v", err)
-	}
-
-	return ts, nil
+	return ts
 }
 
 func TestVerifyTSRWithChain(t *testing.T) {
-	certChain, sv, err := createCertChainAndSigner()
-	if err != nil {
-		t.Errorf("failed to create certificate chain: %v", err)
-	}
-
-	altCertChain, _, err := createCertChainAndSigner()
-	if err != nil {
-		t.Errorf("failed to create certificate chain: %v", err)
-	}
-
-	tsWithCerts, err := createSignedTimestamp(certChain, sv, true)
-	if err != nil {
-		t.Errorf("failed to create signed certificate: %v", err)
-	}
-
-	tsWithoutCerts, err := createSignedTimestamp(certChain, sv, false)
-	if err != nil {
-		t.Errorf("failed to create signed certificate: %v", err)
-	}
+	key := testcert.ECDSA(t)
+	certChain := testcert.Chain(t, key)
+	altCertChain := testcert.Chain(t, testcert.ECDSA(t))
+	tsWithCerts := createSignedTimestamp(t, certChain, key, true)
+	tsWithoutCerts := createSignedTimestamp(t, certChain, key, false)
 
 	// get certificates
 	leaf := certChain[0]
@@ -901,7 +914,7 @@ func TestVerifyTSRWithChain(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err = verifyTSRWithChain(tc.ts, tc.opts)
+			_, _, err := verifyTSRWithChain(tc.ts, tc.opts)
 			if tc.expectVerifySuccess && err != nil {
 				t.Errorf("unexpectedly failed \nExpected verifyTSRWithChain to successfully verify certificate chain, err: %v", err)
 			} else if !tc.expectVerifySuccess && err == nil {
@@ -911,41 +924,35 @@ func TestVerifyTSRWithChain(t *testing.T) {
 	}
 }
 
+// Anyone can add certificates to a response, because the signature doesn't cover
+// them. Checks of the TSA certificate must only look at the signer's certificate.
 func TestVerifyTimestampResponseWithOutOfChainCert(t *testing.T) {
-	// Read the fixture file: it contains 3 certs
-	// * "Spoofed" TSA cert (not issued by the root cert)
-	// * TSA cert issued by root cert
-	// * root cert
-	respBytes, err := os.ReadFile("testdata/response-injected-certs.tsr")
-	if err != nil {
-		t.Fatalf("failed to read fixture file: %v", err)
-	}
+	key := testcert.ECDSA(t)
+	chain := testcert.Chain(t, key)
+	other := testcert.CA(t, "other", testcert.ECDSA(t))
+	spoofed := testcert.TSA(t, other, testcert.ECDSA(t), func(c *x509.Certificate) { c.Subject.CommonName = "spoofed" })
+	digest := sha256.Sum256([]byte(message))
+	resp := respondRaw(t, chain[0], key, pkcs7.OIDDigestAlgorithmSHA256, digest[:], spoofed)
 
-	// Parse fixture to find a valid root (or self-signed leaf) to bypass chain verification
-	ts, err := timestamp.ParseResponse(respBytes)
-	if err != nil {
-		t.Fatalf("failed to parse response in test: %v", err)
-	}
-
-	// Find the self-signed cert, use as the root
-	var validRoots []*x509.Certificate
-	for _, cert := range ts.Certificates {
-		if cert.Subject.CommonName != "Spoofed TSA" && cert.Issuer.String() == cert.Subject.String() {
-			validRoots = append(validRoots, cert)
-			break
+	for _, tc := range []struct {
+		name    string
+		opts    VerifyOpts
+		wantErr string
+	}{
+		{"signer's common name", VerifyOpts{CommonName: "tsa"}, ""},
+		{"signer's certificate", VerifyOpts{TSACertificate: chain[0]}, ""},
+		{"spoofed common name", VerifyOpts{CommonName: "spoofed"}, "does not match the provided Common Name"},
+		{"spoofed certificate", VerifyOpts{TSACertificate: spoofed}, "does not match the provided TSA certificate"},
+		{"root of the spoofed certificate", VerifyOpts{Roots: []*x509.Certificate{other.Cert}}, "unknown authority"},
+	} {
+		tc.opts.Intermediates = chain[1:2]
+		if tc.opts.Roots == nil {
+			tc.opts.Roots = chain[2:]
 		}
-	}
-
-	opts := VerifyOpts{
-		CommonName: "Spoofed TSA", // Ask for the cert that is not part of the chain
-		Roots:      validRoots,
-	}
-
-	// verify should fail as Spoofed TSA is not signed by root cert
-	_, err = VerifyTimestampResponse(respBytes, strings.NewReader("hello"), opts)
-
-	if err == nil {
-		t.Errorf("VerifyTimestampResponse succeeded with a certificate that is not part of the cert chain.")
+		_, err := VerifyTimestampResponse(resp, strings.NewReader(message), tc.opts)
+		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s: got error %v, want %q", tc.name, err, tc.wantErr)
+		}
 	}
 }
 
@@ -995,6 +1002,13 @@ func TestVerifyLeafAndIntermediatesTimestampingEKU(t *testing.T) {
 			expectError: true,
 		},
 		{
+			name: "Single chain: The EKU of the root doesn't matter",
+			chains: [][]*x509.Certificate{
+				{leaf, intermediateAuthorized, intermediateUnauthorized},
+			},
+			expectError: false,
+		},
+		{
 			name: "Multiple chains: One unauthorized, one authorized (Cross-signed CA scenario)",
 			chains: [][]*x509.Certificate{
 				{leaf, intermediateUnauthorized, root},
@@ -1026,44 +1040,9 @@ func TestVerifyLeafAndIntermediatesTimestampingEKU(t *testing.T) {
 }
 
 func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
-	certChain, err := signer.NewTimestampingCertWithChain(priv)
-	if err != nil {
-		t.Fatalf("failed to create certificate chain: %v", err)
-	}
-	opts := VerifyOpts{
-		Roots:         []*x509.Certificate{certChain[2]},
-		Intermediates: []*x509.Certificate{certChain[1]},
-	}
-
-	createResponse := func(signerHash crypto.Hash) []byte {
-		tsq, err := timestamp.CreateRequest(strings.NewReader("TestRequest"), &timestamp.RequestOptions{
-			Hash:         crypto.SHA256,
-			Certificates: true,
-		})
-		if err != nil {
-			t.Fatalf("unexpectedly failed to create timestamp request: %v", err)
-		}
-		req, err := timestamp.ParseRequest(tsq)
-		if err != nil {
-			t.Fatalf("unexpectedly failed to parse timestamp request: %v", err)
-		}
-		tsTemplate := timestamp.Timestamp{
-			HashAlgorithm:     req.HashAlgorithm,
-			HashedMessage:     req.HashedMessage,
-			Time:              time.Now(),
-			Policy:            tsx509.PolicyOID,
-			AddTSACertificate: req.Certificates,
-		}
-		resp, err := tsTemplate.CreateResponseWithOpts(certChain[0], priv, signerHash)
-		if err != nil {
-			t.Fatalf("unexpectedly failed to create timestamp response: %v", err)
-		}
-		return resp
-	}
+	key := testcert.ECDSA(t)
+	certChain := testcert.Chain(t, key)
+	opts := VerifyOpts{Roots: certChain[2:], Intermediates: certChain[1:2]}
 
 	tests := []struct {
 		name        string
@@ -1078,7 +1057,7 @@ func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := VerifyTimestampResponse(createResponse(tc.signerHash), strings.NewReader("TestRequest"), opts)
+			_, err := VerifyTimestampResponse(respond(t, certChain[0], key, tc.signerHash), strings.NewReader(message), opts)
 			if tc.expectedErr == nil && err != nil {
 				t.Errorf("unexpected error: %v", err)
 			}
@@ -1091,7 +1070,7 @@ func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
 	// pkcs7 verifies an ecdsa-with-SHA1 or sha1WithRSAEncryption signature
 	// with SHA-1 even when the digest algorithm is SHA-256, so the signature
 	// algorithm is checked too.
-	ts, err := timestamp.ParseResponse(createResponse(crypto.SHA256))
+	ts, err := timestamp.ParseResponse(respond(t, certChain[0], key, crypto.SHA256))
 	if err != nil {
 		t.Fatalf("unexpectedly failed to parse timestamp response: %v", err)
 	}
@@ -1111,9 +1090,33 @@ func TestVerifyTimestampResponseSignerDigestAlgorithm(t *testing.T) {
 			t.Errorf("signature algorithm %s: expected error %v, got %v", sigAlg, ErrWeakHashAlg, err)
 		}
 	}
+	p7Message.Signers[0].DigestAlgorithm.Algorithm = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 4} // SHA-224
+	if err := verifySignerAlgorithms(p7Message); !errors.Is(err, ErrUnsupportedHashAlg) {
+		t.Errorf("SHA-224: expected error %v, got %v", ErrUnsupportedHashAlg, err)
+	}
 }
 
-// pssSigner reports an RSA-PSS algorithm, which makes pkcs7 sign with it.
+// v2 servers can sign with keys that v3 servers don't accept. Clients still have
+// to verify their timestamps.
+func TestVerifyTimestampResponseKeyTypes(t *testing.T) {
+	p224, _ := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	p521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	_, ed25519Key, _ := ed25519.GenerateKey(rand.Reader)
+	for name, key := range map[string]crypto.Signer{
+		"ECDSA P-224": p224, "ECDSA P-256": p256, "ECDSA P-384": p384, "ECDSA P-521": p521, "RSA": rsaKey, "Ed25519": ed25519Key,
+	} {
+		chain := testcert.Chain(t, key)
+		opts := VerifyOpts{Intermediates: chain[1:2], Roots: chain[2:]}
+		if _, err := VerifyTimestampResponse(respond(t, chain[0], key, crypto.SHA256), strings.NewReader(message), opts); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// pssSigner makes pkcs7 sign with RSA-PSS.
 type pssSigner struct {
 	*rsa.PrivateKey
 	alg x509.SignatureAlgorithm
@@ -1124,51 +1127,31 @@ func (s pssSigner) X509SignatureAlgorithm() x509.SignatureAlgorithm { return s.a
 func TestVerifyTimestampResponseRSAPSS(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
+		t.Fatal(err)
 	}
-	certChain, err := signer.NewTimestampingCertWithChain(key)
-	if err != nil {
-		t.Fatalf("failed to create certificate chain: %v", err)
-	}
-	opts := VerifyOpts{
-		TSACertificate: certChain[0],
-		Intermediates:  certChain[1:2],
-		Roots:          certChain[2:],
-	}
+	chain := testcert.Chain(t, key)
+	opts := VerifyOpts{TSACertificate: chain[0], Intermediates: chain[1:2], Roots: chain[2:]}
 
-	tests := []struct {
-		name        string
-		signer      crypto.Signer
-		signerHash  crypto.Hash
-		expectError bool
+	for _, tc := range []struct {
+		name    string
+		key     crypto.Signer
+		hash    crypto.Hash
+		wantErr string // empty if the response is good
 	}{
-		{name: "PKCS #1 v1.5", signer: key, signerHash: crypto.SHA256},
-		{name: "RSA-PSS with SHA-256", signer: pssSigner{key, x509.SHA256WithRSAPSS}, signerHash: crypto.SHA256, expectError: true},
-		{name: "RSA-PSS with SHA-384", signer: pssSigner{key, x509.SHA384WithRSAPSS}, signerHash: crypto.SHA384, expectError: true},
-		{name: "RSA-PSS with SHA-512", signer: pssSigner{key, x509.SHA512WithRSAPSS}, signerHash: crypto.SHA512, expectError: true},
-	}
-	for _, tc := range tests {
-		for _, tsHasCerts := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, certificate in response: %t", tc.name, tsHasCerts), func(t *testing.T) {
-				digest := sha256.Sum256([]byte("TestRequest"))
-				tsTemplate := timestamp.Timestamp{
-					HashAlgorithm:     crypto.SHA256,
-					HashedMessage:     digest[:],
-					Time:              time.Now(),
-					Policy:            tsx509.PolicyOID,
-					AddTSACertificate: tsHasCerts,
+		{"PKCS #1 v1.5", key, crypto.SHA256, ""},
+		{"RSA-PSS with SHA-256", pssSigner{key, x509.SHA256WithRSAPSS}, crypto.SHA256, "RSA-PSS is not supported"},
+		{"RSA-PSS with SHA-384", pssSigner{key, x509.SHA384WithRSAPSS}, crypto.SHA384, "RSA-PSS is not supported"},
+		{"RSA-PSS with SHA-512", pssSigner{key, x509.SHA512WithRSAPSS}, crypto.SHA512, "RSA-PSS is not supported"},
+	} {
+		for _, withCert := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, certificate in response: %t", tc.name, withCert), func(t *testing.T) {
+				resp := respond(t, chain[0], tc.key, tc.hash, func(ts *timestamp.Timestamp) { ts.AddTSACertificate = withCert })
+				ts, err := VerifyTimestampResponse(resp, strings.NewReader(message), opts)
+				if tc.wantErr == "" && (err != nil || ts == nil) {
+					t.Errorf("got %v, %v", ts, err)
 				}
-				resp, err := tsTemplate.CreateResponseWithOpts(certChain[0], tc.signer, tc.signerHash)
-				if err != nil {
-					t.Fatalf("failed to create timestamp response: %v", err)
-				}
-
-				_, err = VerifyTimestampResponse(resp, strings.NewReader("TestRequest"), opts)
-				if !tc.expectError && err != nil {
-					t.Errorf("unexpected error: %v", err)
-				}
-				if tc.expectError && (err == nil || !strings.Contains(err.Error(), "RSA-PSS is not supported")) {
-					t.Errorf("expected an RSA-PSS error, got %v", err)
+				if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || ts != nil) {
+					t.Errorf("got %v, %v, want error %q", ts, err, tc.wantErr)
 				}
 			})
 		}

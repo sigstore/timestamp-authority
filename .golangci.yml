@@ -34,10 +34,6 @@ linters:
           - errcheck
           - gosec
         path: _test\.go
-      - linters:
-          - staticcheck
-        path: pkg/signer/tink.go
-        text: SA1019
     paths:
       - third_party$
       - builtin$

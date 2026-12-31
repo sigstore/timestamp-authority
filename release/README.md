@@ -1,4 +1,4 @@
-# Releasing timestamp authority server and client
+# Releasing timestamp authority server
 
 ## Publishing updated binaries and container
 

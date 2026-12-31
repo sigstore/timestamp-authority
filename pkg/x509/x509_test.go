@@ -15,135 +15,100 @@
 package x509
 
 import (
+	"crypto"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/sigstore/timestamp-authority/v2/pkg/x509/testutils"
+	"github.com/sigstore/timestamp-authority/v3/internal/testcert"
 )
 
+func TestOIDs(t *testing.T) {
+	for want, oid := range map[string]asn1.ObjectIdentifier{
+		"2.5.29.37":             EKUOID,
+		"1.3.6.1.5.5.7.3.8":     EKUTimestampingOID,
+		"1.3.6.1.4.1.57264.2":   PolicyOID,
+		"1.3.6.1.4.1.57264.2.1": PolicyOIDPQC,
+	} {
+		if oid.String() != want {
+			t.Errorf("got %v, want %s", oid, want)
+		}
+	}
+}
+
 func TestVerifyCertChain(t *testing.T) {
-	// success with leaf, intermediate, and root
-	rootCert, rootKey, _ := testutils.GenerateRootCa()
-	subCert, subKey, _ := testutils.GenerateSubordinateCa(rootCert, rootKey)
-	leafCert, leafKey, _ := testutils.GenerateLeafCert(subCert, subKey)
-	if err := VerifyCertChain([]*x509.Certificate{leafCert, subCert, rootCert}, leafKey, true); err != nil {
-		t.Fatalf("unexpected failure verifying certificate chain: %v", err)
+	var (
+		key, otherKey, pqKey = testcert.ECDSA(t), testcert.ECDSA(t), testcert.MLDSA(t)
+		root                 = testcert.CA(t, "root", testcert.ECDSA(t))
+		intermediate         = testcert.Intermediate(t, root, testcert.ECDSA(t))
+		pqRoot               = testcert.CA(t, "ML-DSA root", testcert.MLDSA(t))
+		pqIntermediate       = testcert.Intermediate(t, pqRoot, testcert.MLDSA(t))
+		anyEKU               = asn1.ObjectIdentifier{2, 5, 29, 37, 0}
+	)
+	chain := func(certs ...*x509.Certificate) []*x509.Certificate { return certs }
+	under := func(root, ca testcert.Pair, key crypto.Signer, edits ...func(*x509.Certificate)) []*x509.Certificate {
+		return chain(testcert.TSA(t, ca, key, edits...), ca.Cert, root.Cert)
 	}
+	// leaf is a valid chain apart from the edit to its leaf.
+	leaf := func(edit func(*x509.Certificate)) []*x509.Certificate { return under(root, intermediate, key, edit) }
+	// through is a valid chain apart from the edit to its intermediate.
+	through := func(edit func(*x509.Certificate)) []*x509.Certificate {
+		return under(root, testcert.Intermediate(t, root, testcert.ECDSA(t), edit), key)
+	}
+	keyUsage := func(usage x509.KeyUsage) []*x509.Certificate {
+		return leaf(func(c *x509.Certificate) { c.KeyUsage = usage })
+	}
+	eku := func(critical bool, usages ...asn1.ObjectIdentifier) []*x509.Certificate {
+		return leaf(func(c *x509.Certificate) {
+			c.ExtraExtensions = []pkix.Extension{testcert.EKU(t, critical, usages...)}
+		})
+	}
+	noEKU := func(c *x509.Certificate) { c.ExtKeyUsage = nil }
 
-	// success with leaf and root
-	leafFromRootCert, leafFromRootKey, _ := testutils.GenerateLeafCert(rootCert, rootKey)
-	if err := VerifyCertChain([]*x509.Certificate{leafFromRootCert, rootCert}, leafFromRootKey, true); err != nil {
-		t.Fatalf("unexpected failure verifying certificate chain: %v", err)
-	}
+	for _, tc := range []struct {
+		name    string
+		chain   []*x509.Certificate
+		signer  crypto.Signer
+		lax     bool   // don't check the intermediates' EKU
+		wantErr string // empty for a valid chain
+	}{
+		{name: "leaf, intermediate and root", chain: under(root, intermediate, key), signer: key},
+		{name: "leaf and root", chain: chain(testcert.TSA(t, root, key), root.Cert), signer: key},
+		{name: "ML-DSA", chain: under(pqRoot, pqIntermediate, pqKey), signer: pqKey},
+		{name: "no key usage", chain: keyUsage(0), signer: key},
+		{name: "contentCommitment", chain: keyUsage(x509.KeyUsageContentCommitment), signer: key},
+		{name: "unrestricted intermediate", chain: through(noEKU), signer: key, lax: true},
 
-	// success with an all-ML-DSA chain (leaf, intermediate, and root)
-	mldsaRootCert, mldsaRootKey, err := testutils.GenerateMLDSARootCa()
-	if err != nil {
-		t.Fatalf("unexpected failure generating ML-DSA root certificate: %v", err)
-	}
-	mldsaSubCert, mldsaSubKey, err := testutils.GenerateMLDSASubordinateCa(mldsaRootCert, mldsaRootKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating ML-DSA intermediate certificate: %v", err)
-	}
-	mldsaChainLeafCert, mldsaChainLeafKey, err := testutils.GenerateMLDSALeafCert(mldsaSubCert, mldsaSubKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating ML-DSA leaf certificate: %v", err)
-	}
-	if err := VerifyCertChain([]*x509.Certificate{mldsaChainLeafCert, mldsaSubCert, mldsaRootCert}, mldsaChainLeafKey, true); err != nil {
-		t.Fatalf("unexpected failure verifying all-ML-DSA certificate chain: %v", err)
-	}
-
-	// failure: ML-DSA leaf under a non-ML-DSA (ECDSA) intermediate and root
-	mixedLeafCert, mixedLeafKey, err := testutils.GenerateMLDSALeafCert(subCert, subKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating mixed-chain ML-DSA leaf certificate: %v", err)
-	}
-	if err := VerifyCertChain([]*x509.Certificate{mixedLeafCert, subCert, rootCert}, mixedLeafKey, true); err == nil || !strings.Contains(err.Error(), "must not mix ML-DSA") {
-		t.Fatalf("expected failure verifying a chain mixing ML-DSA and non-ML-DSA public keys: %v", err)
-	}
-
-	// failure: non-ML-DSA (ECDSA) leaf under an ML-DSA intermediate and root
-	mixedMLDSALeafCert, mixedMLDSALeafKey, err := testutils.GenerateLeafCert(mldsaSubCert, mldsaSubKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating mixed-chain ECDSA leaf certificate: %v", err)
-	}
-	if err := VerifyCertChain([]*x509.Certificate{mixedMLDSALeafCert, mldsaSubCert, mldsaRootCert}, mixedMLDSALeafKey, true); err == nil || !strings.Contains(err.Error(), "must not mix ML-DSA") {
-		t.Fatalf("expected failure verifying a chain mixing non-ML-DSA and ML-DSA public keys: %v", err)
-	}
-
-	// failure: ECDSA leaf and root, but an ML-DSA intermediate in between
-	oddMLDSASubCert, oddMLDSASubKey, err := testutils.GenerateMLDSASubordinateCa(rootCert, rootKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating odd-intermediate ML-DSA certificate: %v", err)
-	}
-	oddLeafCert, oddLeafKey, err := testutils.GenerateLeafCert(oddMLDSASubCert, oddMLDSASubKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating odd-intermediate chain leaf certificate: %v", err)
-	}
-	if err := VerifyCertChain([]*x509.Certificate{oddLeafCert, oddMLDSASubCert, rootCert}, oddLeafKey, true); err == nil || !strings.Contains(err.Error(), "must not mix ML-DSA") {
-		t.Fatalf("expected failure verifying a chain with an ML-DSA intermediate between ECDSA leaf and root: %v", err)
-	}
-
-	// failure: ML-DSA leaf and root, but an ECDSA intermediate in between
-	oddECDSASubCert, oddECDSASubKey, err := testutils.GenerateSubordinateCa(mldsaRootCert, mldsaRootKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating odd-intermediate ECDSA certificate: %v", err)
-	}
-	oddMLDSALeafCert, oddMLDSALeafKey, err := testutils.GenerateMLDSALeafCert(oddECDSASubCert, oddECDSASubKey)
-	if err != nil {
-		t.Fatalf("unexpected failure generating odd-intermediate chain ML-DSA leaf certificate: %v", err)
-	}
-	if err := VerifyCertChain([]*x509.Certificate{oddMLDSALeafCert, oddECDSASubCert, mldsaRootCert}, oddMLDSALeafKey, true); err == nil || !strings.Contains(err.Error(), "must not mix ML-DSA") {
-		t.Fatalf("expected failure verifying a chain with an ECDSA intermediate between ML-DSA leaf and root: %v", err)
-	}
-
-	// failure: not enough certificates
-	if err := VerifyCertChain([]*x509.Certificate{leafCert}, leafKey, true); err == nil || !strings.Contains(err.Error(), "must contain at least two") {
-		t.Fatalf("expected failure verifying certificate chain: %v", err)
-	}
-
-	// failure: no certificates passed
-	if err := VerifyCertChain([]*x509.Certificate{}, leafKey, true); err == nil || !strings.Contains(err.Error(), "certificate chain must contain a leaf certificate") {
-		t.Fatalf("expected failure verifying certificate chain: %v", err)
-	}
-
-	// failure: nil signer
-	if err := VerifyCertChain([]*x509.Certificate{leafFromRootCert, rootCert}, nil, true); err == nil || !strings.Contains(err.Error(), "signer must not be nil") {
-		t.Fatalf("expected failure verifying certificate chain: %v", err)
-	}
-
-	// failure: mismatched public key
-	if err := VerifyCertChain([]*x509.Certificate{leafCert, subCert, rootCert}, leafFromRootKey, true); err == nil || !strings.Contains(err.Error(), "public keys are not equal") {
-		t.Fatalf("expected failure verifying certificate chain: %v", err)
-	}
-
-	// failure: leaf carries an extra unrecognised EKU beyond timestamping, per RFC 3161 2.3
-	extraEKULeaf, extraEKUKey, _ := testutils.GenerateLeafCert(subCert, subKey)
-	extraEKULeaf.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 2, 3, 4, 5}}
-	if err := VerifyCertChain([]*x509.Certificate{extraEKULeaf, subCert, rootCert}, extraEKUKey, true); err == nil || !strings.Contains(err.Error(), "should only contain one EKU") {
-		t.Fatalf("expected failure verifying certificate chain with extra EKU: %v", err)
-	}
-
-	// failure: leaf's only EKU is anyExtendedKeyUsage rather than timestamping, per RFC 3161 2.3
-	anyEKULeaf, anyEKUKey, _ := testutils.GenerateLeafCert(subCert, subKey)
-	anyEKULeaf.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
-	if err := VerifyCertChain([]*x509.Certificate{anyEKULeaf, subCert, rootCert}, anyEKUKey, true); err == nil || !strings.Contains(err.Error(), "must be set to timestamping") {
-		t.Fatalf("expected failure verifying certificate chain with anyExtendedKeyUsage leaf: %v", err)
-	}
-
-	// failure: leaf asserts the CA bit, so it is not an end-entity, per RFC 3161 2.3
-	caLeaf, caLeafKey, _ := testutils.GenerateLeafCert(subCert, subKey)
-	caLeaf.IsCA = true
-	if err := VerifyCertChain([]*x509.Certificate{caLeaf, subCert, rootCert}, caLeafKey, true); err == nil || !strings.Contains(err.Error(), "end-entity") {
-		t.Fatalf("expected failure verifying certificate chain with a CA leaf: %v", err)
-	}
-
-	// failure: leaf key usage does not permit signing
-	keyAgreementLeaf, keyAgreementKey, _ := testutils.GenerateLeafCert(subCert, subKey)
-	keyAgreementLeaf.KeyUsage = x509.KeyUsageKeyAgreement
-	if err := VerifyCertChain([]*x509.Certificate{keyAgreementLeaf, subCert, rootCert}, keyAgreementKey, true); err == nil || !strings.Contains(err.Error(), "key usage") {
-		t.Fatalf("expected failure verifying certificate chain with a non-signing leaf: %v", err)
+		{name: "ML-DSA leaf only", chain: under(root, intermediate, pqKey), signer: pqKey, wantErr: "must not mix ML-DSA"},
+		{name: "ECDSA leaf only", chain: under(pqRoot, pqIntermediate, key), signer: key, wantErr: "must not mix ML-DSA"},
+		{name: "ML-DSA intermediate only", chain: under(root, testcert.Intermediate(t, root, testcert.MLDSA(t)), key), signer: key, wantErr: "must not mix ML-DSA"},
+		{name: "ECDSA intermediate only", chain: under(pqRoot, testcert.Intermediate(t, pqRoot, testcert.ECDSA(t)), pqKey), signer: pqKey, wantErr: "must not mix ML-DSA"},
+		{name: "empty", signer: key, wantErr: "must contain a leaf certificate"},
+		{name: "nil leaf", chain: chain(nil, root.Cert), signer: key, wantErr: "must contain a leaf certificate"},
+		{name: "leaf only", chain: chain(testcert.TSA(t, root, key)), signer: key, wantErr: "must contain at least two"},
+		{name: "no signer", chain: under(root, intermediate, key), wantErr: "signer must not be nil"},
+		{name: "another key", chain: under(root, intermediate, key), signer: otherKey, wantErr: "public keys are not equal"},
+		{name: "another root", chain: under(testcert.CA(t, "other", testcert.ECDSA(t)), intermediate, key), signer: key, wantErr: "unknown authority"},
+		{name: "root first", chain: chain(root.Cert, intermediate.Cert, testcert.TSA(t, intermediate, key)), signer: key, wantErr: "x509: "},
+		{name: "expired leaf", chain: leaf(func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) }), signer: key, wantErr: "expired"},
+		{name: "expired intermediate", chain: through(func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) }), signer: key, wantErr: "expired"},
+		{name: "unrestricted intermediate, strict", chain: through(noEKU), signer: key, wantErr: "must have extended key usage timestamping"},
+		{name: "leaf as root", chain: func() []*x509.Certificate { c := testcert.TSA(t, root, key); return chain(c, c) }(), signer: key, wantErr: "not a CA"},
+		{name: "CA as leaf", chain: leaf(func(c *x509.Certificate) { c.IsCA = true }), signer: key, wantErr: "end-entity"},
+		{name: "keyAgreement", chain: keyUsage(x509.KeyUsageKeyAgreement), signer: key, wantErr: "key usage"},
+		{name: "no EKU", chain: leaf(func(c *x509.Certificate) { c.ExtraExtensions = nil }), signer: key, wantErr: "should only contain one EKU"},
+		{name: "extra EKU", chain: eku(true, EKUTimestampingOID, asn1.ObjectIdentifier{1, 2, 3, 4, 5}), signer: key, wantErr: "should only contain one EKU"},
+		{name: "any EKU", chain: eku(true, anyEKU), signer: key, wantErr: "must be set to timestamping"},
+		{name: "EKU not critical", chain: eku(false, EKUTimestampingOID), signer: key, wantErr: "must set EKU to critical"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := VerifyCertChain(tc.chain, tc.signer, !tc.lax)
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("got error %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }

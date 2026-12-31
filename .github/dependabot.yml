@@ -26,18 +26,6 @@ updates:
     cooldown:
       default-days: 7
 
-  - package-ecosystem: "gomod"
-    directory: "./hack/tools"
-    schedule:
-      interval: "daily"
-    groups:
-      gomod-hack:
-        update-types:
-          - "minor"
-          - "patch"
-    cooldown:
-      default-days: 7
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

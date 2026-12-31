@@ -13,20 +13,29 @@
 # limitations under the License.
 
 services:
+  # Makes a new test key and certificate chain every time.
+  test-chain:
+    build:
+      context: .
+      target: "local-deploy"
+    command: ["/test/create_test_chain.sh", "/chain"]
+    volumes:
+      - ./test:/test:ro
+      - test-chain:/chain
+
   timestamp-server:
     build:
       context: .
       target: "local-deploy"
     command: [
       "timestamp-server",
-      "serve",
-      "--host=0.0.0.0",
-      "--port=3004",
-      "--timestamp-signer=memory",
-      # Uncomment this for production logging
-      # "--log-type=prod",
+      "--http-address=:3004",
+      "--file-signer-key-path=/chain/key.pem",
+      "--certificate-chain-path=/chain/ts_chain.pem",
       ]
     restart: always # keep the server running
+    volumes:
+      - test-chain:/chain:ro
     ports:
       - "3004:3004"
       - "2115:2112"
@@ -36,6 +45,9 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+    depends_on:
+      test-chain:
+        condition: service_completed_successfully
 
   k6-loadtest:
     # this is a one off task that only makes outbound requests
@@ -48,3 +60,6 @@ services:
     depends_on:
       timestamp-server:
         condition: service_healthy
+
+volumes:
+  test-chain:

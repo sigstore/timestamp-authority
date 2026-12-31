@@ -31,7 +31,7 @@ import (
 	"github.com/digitorus/pkcs7"
 	"github.com/digitorus/timestamp"
 
-	tsx509 "github.com/sigstore/timestamp-authority/v2/pkg/x509"
+	tsx509 "github.com/sigstore/timestamp-authority/v3/pkg/x509"
 )
 
 var (
