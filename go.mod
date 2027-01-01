@@ -17,7 +17,6 @@ require (
 	github.com/go-openapi/swag/jsonutils v0.30.0
 	github.com/go-openapi/swag/netutils v0.30.1
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/google/go-cmp v0.7.0
 	github.com/mitchellh/go-homedir v1.1.0
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/pkg/errors v0.9.1

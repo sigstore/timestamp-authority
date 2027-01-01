@@ -16,9 +16,8 @@ package client
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestMakeOptions(t *testing.T) {
@@ -38,8 +37,8 @@ func TestMakeOptions(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.desc, func(t *testing.T) {
 			got := makeOptions(tc.opts...)
-			if d := cmp.Diff(tc.want, got); d != "" {
-				t.Errorf("makeOptions() returned unexpected result (-want +got): %s", d)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("makeOptions() = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
