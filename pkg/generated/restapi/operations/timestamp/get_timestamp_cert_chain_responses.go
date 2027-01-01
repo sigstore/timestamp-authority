@@ -21,6 +21,7 @@ import (
 	"net/http"
 
 	"github.com/go-openapi/runtime"
+
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/models"
 )
 
@@ -42,13 +43,13 @@ func NewGetTimestampCertChainOK() *GetTimestampCertChainOK {
 	return &GetTimestampCertChainOK{}
 }
 
-// WithPayload adds the payload to the get timestamp cert chain o k response
+// WithPayload adds the payload to the get timestamp cert chain OK response
 func (o *GetTimestampCertChainOK) WithPayload(payload string) *GetTimestampCertChainOK {
 	o.Payload = payload
 	return o
 }
 
-// SetPayload sets the payload to the get timestamp cert chain o k response
+// SetPayload sets the payload to the get timestamp cert chain OK response
 func (o *GetTimestampCertChainOK) SetPayload(payload string) {
 	o.Payload = payload
 }

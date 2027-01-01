@@ -34,12 +34,13 @@ import (
 	"syscall"
 	"time"
 
-	flag "github.com/spf13/pflag"
-	"golang.org/x/net/netutil"
-
 	"github.com/go-openapi/runtime/flagext"
 	"github.com/go-openapi/swag/netutils"
+
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/restapi/operations"
+
+	flag "github.com/spf13/pflag"
+	"golang.org/x/net/netutil"
 )
 
 const (
@@ -358,9 +359,6 @@ func (s *Server) Serve() (err error) {
 
 		// Inspired by https://blog.bracebin.com/achieving-perfect-ssl-labs-score-with-go
 		httpsServer.TLSConfig = &tls.Config{
-			// Only use curves which have assembly implementations
-			// https://github.com/golang/go/tree/master/src/crypto/elliptic
-			CurvePreferences: []tls.CurveID{tls.CurveP256},
 			// Use modern tls mode https://wiki.mozilla.org/Security/Server_Side_TLS#Modern_compatibility
 			NextProtos: []string{"h2", "http/1.1"},
 			// https://www.owasp.org/index.php/Transport_Layer_Protection_Cheat_Sheet#Rule_-_Only_Support_Strong_Protocols
