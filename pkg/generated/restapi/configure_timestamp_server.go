@@ -94,7 +94,13 @@ func configureServer(s *http.Server, scheme, addr string) { //nolint: revive
 // The middleware configuration is for the handler executors. These do not apply to the swagger.json document.
 // The middleware executes after routing but before authentication, binding and validation.
 func setupMiddlewares(handler http.Handler) http.Handler {
-	return handler
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Each endpoint has a single response type, so there is nothing to
+		// negotiate. go-openapi also offers application/json by default, but
+		// panics if it's chosen because no JSON producer is registered.
+		r.Header.Del("Accept")
+		handler.ServeHTTP(w, r)
+	})
 }
 
 type httpRequestLog struct {

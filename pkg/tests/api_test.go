@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"io"
 	"math/big"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -586,5 +587,60 @@ func TestInvalidJSONArtifactHashNotBase64Encoded(t *testing.T) {
 	_, _, err = c.Timestamp.GetTimestampResponse(params, &respBytes, clientOption)
 	if err == nil {
 		t.Fatalf("expected error to occur while parsing request")
+	}
+}
+
+func TestAcceptHeaderIgnored(t *testing.T) {
+	url := createServer(t)
+	tsq := buildTimestampQueryReq(t, []byte("blob"), ts.RequestOptions{Hash: crypto.SHA256})
+
+	endpoints := []struct {
+		method          string
+		path            string
+		reqBytes        []byte
+		wantContentType string
+	}{
+		{http.MethodGet, "/api/v1/timestamp/certchain", nil, "application/pem-certificate-chain"},
+		{http.MethodPost, "/api/v1/timestamp", tsq, "application/timestamp-reply"},
+	}
+	accepts := []string{
+		"*/*",
+		"application/json",
+		"application/json, text/plain, */*",
+		"text/html",
+		"",
+	}
+
+	for _, e := range endpoints {
+		for _, accept := range accepts {
+			t.Run(e.path+" "+accept, func(t *testing.T) {
+				req, err := http.NewRequest(e.method, url+e.path, bytes.NewReader(e.reqBytes))
+				if err != nil {
+					t.Fatalf("unexpected error creating request: %v", err)
+				}
+				req.Header.Set("Accept", accept)
+				req.Header.Set("Content-Type", client.TimestampQueryMediaType)
+
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("unexpected error sending request: %v", err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatalf("unexpected error reading response: %v", err)
+				}
+
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("expected status 200, got %d: %s", resp.StatusCode, body)
+				}
+				if got := resp.Header.Get("Content-Type"); got != e.wantContentType {
+					t.Errorf("expected content type %q, got %q", e.wantContentType, got)
+				}
+				if len(body) == 0 {
+					t.Error("expected a response body")
+				}
+			})
+		}
 	}
 }
