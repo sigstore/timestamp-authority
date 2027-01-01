@@ -32,7 +32,6 @@ import (
 	"github.com/mitchellh/mapstructure"
 	"github.com/rs/cors"
 	"github.com/spf13/viper"
-	"github.com/urfave/negroni"
 
 	pkgapi "github.com/sigstore/timestamp-authority/v2/pkg/api"
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/restapi/operations"
@@ -283,14 +282,29 @@ func wrapMetrics(handler http.Handler) http.Handler {
 
 func cacheForDay(handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ww := negroni.NewResponseWriter(w)
-		ww.Before(func(w negroni.ResponseWriter) {
-			if w.Status() >= 200 && w.Status() <= 299 {
-				w.Header().Set("Cache-Control", "max-age=86400, immutable")
-			}
-		})
-		handler.ServeHTTP(ww, r)
+		handler.ServeHTTP(&cacheControlWriter{ResponseWriter: w}, r)
 	})
+}
+
+// cacheControlWriter sets a Cache-Control header on successful responses.
+type cacheControlWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *cacheControlWriter) WriteHeader(status int) {
+	w.wroteHeader = true
+	if status >= 200 && status <= 299 {
+		w.Header().Set("Cache-Control", "max-age=86400, immutable")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *cacheControlWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
 }
 
 func logAndServeError(w http.ResponseWriter, r *http.Request, err error) {

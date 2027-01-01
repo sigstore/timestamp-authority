@@ -117,6 +117,48 @@ func TestWrapMetrics(t *testing.T) {
 	}
 }
 
+func TestCacheForDay(t *testing.T) {
+	const cached = "max-age=86400, immutable"
+
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    string
+	}{
+		{
+			name:    "success",
+			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) },
+			want:    cached,
+		},
+		{
+			name:    "write without status",
+			handler: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("chain")) },
+			want:    cached,
+		},
+		{
+			name:    "not found",
+			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
+		},
+		{
+			name: "error with body",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("error"))
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			cacheForDay(tt.handler).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/timestamp/certchain", nil))
+			if got := rr.Result().Header.Get("Cache-Control"); got != tt.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestStructuredLogFormatter(t *testing.T) {
 	origLogger := log.Logger
 	t.Cleanup(func() {
