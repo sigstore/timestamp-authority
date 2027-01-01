@@ -31,6 +31,7 @@ import (
 	"github.com/go-openapi/spec"
 	"github.com/go-openapi/strfmt"
 	"github.com/go-openapi/swag/cmdutils"
+
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/restapi/operations/timestamp"
 )
 

@@ -22,6 +22,7 @@ import (
 	"net/http"
 
 	"github.com/go-openapi/runtime"
+
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/models"
 )
 
@@ -43,13 +44,13 @@ func NewGetTimestampResponseOK() *GetTimestampResponseOK {
 	return &GetTimestampResponseOK{}
 }
 
-// WithPayload adds the payload to the get timestamp response o k response
+// WithPayload adds the payload to the get timestamp response OK response
 func (o *GetTimestampResponseOK) WithPayload(payload io.ReadCloser) *GetTimestampResponseOK {
 	o.Payload = payload
 	return o
 }
 
-// SetPayload sets the payload to the get timestamp response o k response
+// SetPayload sets the payload to the get timestamp response OK response
 func (o *GetTimestampResponseOK) SetPayload(payload io.ReadCloser) {
 	o.Payload = payload
 }

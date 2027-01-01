@@ -25,6 +25,7 @@ import (
 
 	"github.com/go-openapi/runtime"
 	"github.com/go-openapi/strfmt"
+
 	"github.com/sigstore/timestamp-authority/v2/pkg/generated/models"
 )
 
@@ -72,32 +73,32 @@ type GetTimestampCertChainOK struct {
 	Payload string
 }
 
-// IsSuccess returns true when this get timestamp cert chain o k response has a 2xx status code
+// IsSuccess returns true when this get timestamp cert chain OK response has a 2xx status code
 func (o *GetTimestampCertChainOK) IsSuccess() bool {
 	return true
 }
 
-// IsRedirect returns true when this get timestamp cert chain o k response has a 3xx status code
+// IsRedirect returns true when this get timestamp cert chain OK response has a 3xx status code
 func (o *GetTimestampCertChainOK) IsRedirect() bool {
 	return false
 }
 
-// IsClientError returns true when this get timestamp cert chain o k response has a 4xx status code
+// IsClientError returns true when this get timestamp cert chain OK response has a 4xx status code
 func (o *GetTimestampCertChainOK) IsClientError() bool {
 	return false
 }
 
-// IsServerError returns true when this get timestamp cert chain o k response has a 5xx status code
+// IsServerError returns true when this get timestamp cert chain OK response has a 5xx status code
 func (o *GetTimestampCertChainOK) IsServerError() bool {
 	return false
 }
 
-// IsCode returns true when this get timestamp cert chain o k response a status code equal to that given
+// IsCode returns true when this get timestamp cert chain OK response a status code equal to that given
 func (o *GetTimestampCertChainOK) IsCode(code int) bool {
 	return code == 200
 }
 
-// Code gets the status code for the get timestamp cert chain o k response
+// Code gets the status code for the get timestamp cert chain OK response
 func (o *GetTimestampCertChainOK) Code() int {
 	return 200
 }
