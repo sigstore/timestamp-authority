@@ -16,10 +16,10 @@ package verification
 
 import (
 	"crypto"
+	"errors"
 	"fmt"
 
 	"github.com/digitorus/timestamp"
-	"github.com/pkg/errors"
 )
 
 var ErrWeakHashAlg = errors.New("weak hash algorithm: must be SHA-256, SHA-384, or SHA-512")

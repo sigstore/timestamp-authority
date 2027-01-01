@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pkg/errors"
 	tsx509 "github.com/sigstore/timestamp-authority/v2/pkg/x509"
 )
 
@@ -110,7 +109,7 @@ func NewTimestampingCertWithChain(signer crypto.Signer) ([]*x509.Certificate, er
 	}
 	certDER, err := x509.CreateCertificate(rand.Reader, cert, subCACert, signer.Public(), subPriv)
 	if err != nil {
-		return nil, errors.Wrap(err, "creating tsa certificate")
+		return nil, fmt.Errorf("creating tsa certificate: %w", err)
 	}
 	tsaCert, err := x509.ParseCertificate(certDER)
 	if err != nil {
