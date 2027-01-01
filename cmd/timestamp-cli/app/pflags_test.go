@@ -16,6 +16,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 )
 
@@ -75,6 +76,52 @@ func TestFlagValueType(t *testing.T) {
 	for _, tc := range tests {
 		if got := NewFlagValue(tc.flagType, "").Type(); got != tc.want {
 			t.Errorf("Type() for %q = %q, want %q", tc.flagType, got, tc.want)
+		}
+	}
+}
+
+func TestFlagValueSet(t *testing.T) {
+	tests := []struct {
+		flagType FlagType
+		value    string
+		valid    bool
+	}{
+		{fileFlag, "pflags_test.go", true},
+		{fileFlag, "", false},
+		{fileFlag, t.TempDir(), false},
+		{fileFlag, filepath.Join(t.TempDir(), "missing"), false},
+		{urlFlag, "https://timestamp.sigstore.dev", true},
+		{urlFlag, "http://localhost:3000/api/v1", true},
+		{urlFlag, "https://", false},
+		{urlFlag, "https://:8080", false},
+		{urlFlag, "httpfoo://timestamp.sigstore.dev", false},
+		{urlFlag, "http:timestamp.sigstore.dev", false},
+		{urlFlag, "HTTPS://timestamp.sigstore.dev", false},
+		{urlFlag, "http://local host", false},
+		{oidFlag, "1.3.6.1.4.1.57264.2", true},
+		{oidFlag, "", false},
+		{oidFlag, "1", false},
+		{oidFlag, "3.1", false},
+		{oidFlag, "1.40", false},
+		{oidFlag, "-1.2.3", false},
+		{oidFlag, "+1.2.3", false},
+		{oidFlag, "1.2.-3", false},
+		{oidFlag, "1..2", false},
+		{oidFlag, "1.2.", false},
+		{oidFlag, "1.a", false},
+		{formatFlag, "json", true},
+		{formatFlag, "default", true},
+		{formatFlag, "", false},
+		{formatFlag, "yaml", false},
+		{timeoutFlag, "30s", true},
+		{timeoutFlag, "0s", true},
+		{timeoutFlag, "-1s", false},
+		{timeoutFlag, "30", false},
+	}
+
+	for _, tc := range tests {
+		if err := NewFlagValue(tc.flagType, "").Set(tc.value); (err == nil) != tc.valid {
+			t.Errorf("%s flag, Set(%q) = %v, want valid = %t", tc.flagType, tc.value, err, tc.valid)
 		}
 	}
 }
