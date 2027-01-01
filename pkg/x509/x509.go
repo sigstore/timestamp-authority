@@ -21,8 +21,6 @@ import (
 	"encoding/asn1"
 	"errors"
 	"slices"
-
-	"github.com/sigstore/sigstore/pkg/cryptoutils"
 )
 
 var (
@@ -136,8 +134,8 @@ func VerifyCertChain(certs []*x509.Certificate, signer crypto.Signer, enforceInt
 	}
 
 	// Verify the signer's public key matches the leaf certificate
-	if err := cryptoutils.EqualKeys(leaf.PublicKey, signer.Public()); err != nil {
-		return err
+	if pub, ok := leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(signer.Public()) {
+		return errors.New("public keys are not equal: the signing key does not match the leaf certificate")
 	}
 
 	// Verify that the chain does not mix ML-DSA and non-ML-DSA public keys.

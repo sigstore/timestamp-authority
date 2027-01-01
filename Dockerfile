@@ -23,38 +23,26 @@ WORKDIR $APP_ROOT/src/
 ADD go.mod go.sum $APP_ROOT/src/
 RUN go mod download
 
-# Add source code
-ADD ./cmd/ $APP_ROOT/src/cmd/
-ADD ./pkg/ $APP_ROOT/src/pkg/
+# Add source code. This includes the git history, so that Go can store the
+# version and commit in the binary. The server reports them in its metrics.
+ADD . $APP_ROOT/src/
 
-ARG SERVER_LDFLAGS
 # Build server for deployment
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "${SERVER_LDFLAGS}" -o timestamp-server ./cmd/timestamp-server
-
-ARG CLI_LDFLAGS
-# Build CLI for deployment
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "${CLI_LDFLAGS}" -o timestamp-cli ./cmd/timestamp-cli
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o bin/timestamp-server ./cmd/timestamp-server
 
 # Production deployment build
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS deploy
 # Retrieve the binary from the previous stage
-COPY --from=builder /opt/app-root/src/timestamp-server /usr/local/bin/timestamp-server
+COPY --from=builder /opt/app-root/src/bin/timestamp-server /usr/local/bin/timestamp-server
 # Set the binary as the entrypoint of the container
-CMD ["timestamp-server", "serve"]
+CMD ["timestamp-server"]
 
 # Local deployment build (includes a shell and curl)
 FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS local-deploy
 # Retrieve the binary from the previous stage
-COPY --from=builder /opt/app-root/src/timestamp-server /usr/local/bin/timestamp-server
+COPY --from=builder /opt/app-root/src/bin/timestamp-server /usr/local/bin/timestamp-server
 # Set the binary as the entrypoint of the container
-CMD ["timestamp-server", "serve"]
-
-# CLI deployment build
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS deploy-cli
-# Retrieve the binary from the previous stage
-COPY --from=builder /opt/app-root/src/timestamp-cli /usr/local/bin/timestamp-cli
-# Set the binary as the entrypoint of the container
-ENTRYPOINT ["timestamp-cli"]
+CMD ["timestamp-server"]
 
 # Cross-compile dlv for the debug stage
 FROM builder AS dlvbuilder
@@ -72,9 +60,8 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go install github.com/go-delve/delve/c
 FROM builder AS debug-builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG SERVER_LDFLAGS
 # Build server for debugger with compiler optimizations disabled
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -gcflags "all=-N -l" -ldflags "${SERVER_LDFLAGS}" -o timestamp-server_debug ./cmd/timestamp-server
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -gcflags "all=-N -l" -o bin/timestamp-server_debug ./cmd/timestamp-server
 
 # Multi-stage debugger build
 FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS debug
@@ -84,6 +71,6 @@ ARG TARGETARCH
 # from bin/TARGETOS_TARGETARCH when the platforms are different.
 COPY --from=dlvbuilder /opt/app-root/bin/dlv* /opt/app-root/bin/${TARGETOS}_${TARGETARCH}/dlv* /usr/local/bin/
 # Overwrite server binary
-COPY --from=debug-builder /opt/app-root/src/timestamp-server_debug /usr/local/bin/timestamp-server
+COPY --from=debug-builder /opt/app-root/src/bin/timestamp-server_debug /usr/local/bin/timestamp-server
 # Set the binary as the entrypoint of the container
-CMD ["timestamp-server", "serve"]
+CMD ["timestamp-server"]

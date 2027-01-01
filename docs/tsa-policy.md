@@ -293,14 +293,12 @@ to indicate its conformance.
 
 A separate, experimental post-quantum variant of this policy is identified by
 the object-identifier `1.3.6.1.4.1.57264.2.1`. This policy OID is used when the
-TSA signs time-stamp tokens with an ML-DSA key instead of a classical key, and
-requires the TSA to have experimental post-quantum signer support enabled. A
+TSA signs time-stamp tokens with an ML-DSA key instead of a classical key. A
 TSA shall not issue time-stamp tokens under `1.3.6.1.4.1.57264.2` with an
 ML-DSA signer, nor under `1.3.6.1.4.1.57264.2.1` with a non-ML-DSA signer.
 
 Unless explicitly configured otherwise, the TSA automatically selects the
-appropriate policy OID based on whether experimental post-quantum signer
-support is enabled.
+appropriate policy OID based on the type of its signing key.
 
 ## 5.3. User Community and Applicability
 
@@ -583,13 +581,6 @@ In particular:
 
 1. The calibration of the TSU clocks shall be maintained such that the
    clocks shall not be expected to drift outside the declared accuracy.
-
-1. The TSA shall ensure that, if the time that would be indicated in a
-   time-stamp token drifts or jumps out of synchronization with UTC,
-   this will be detected (see also [7.3.1e](#731-time-stamp-token))).
-
-   NOTE 1: Relying parties are required to be informed of such events
-   (see section [7.4.8](#748-compromise-of-tsa-services)).
 
 1. The TSA shall ensure that clock synchronization is maintained when a
    leap second occurs as notified by the appropriate body. The change to take

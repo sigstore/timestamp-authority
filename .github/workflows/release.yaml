@@ -49,12 +49,6 @@ jobs:
       # Syft is used by GoReleaser to generate SBOMs
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
-      - name: Set LDFLAGS
-        id: ldflags
-        run: |
-           LDFLAGS=$(make ldflags)
-           echo "LDFLAGS=$LDFLAGS" >> $GITHUB_ENV
-
       - name: Run GoReleaser
         id: run-goreleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -64,15 +58,12 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LDFLAGS: ${{ env.LDFLAGS }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
       
       - name: Generate artifact attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: |
-            ./dist/timestamp-server-*
-            ./dist/timestamp-cli-*
+          subject-path: ./dist/timestamp-server-*
 
   build-container:
     name: Build and push container image
